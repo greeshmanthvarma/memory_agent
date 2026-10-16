@@ -176,7 +176,7 @@ def _log_state(node_name: str, state: GraphState, config: RunnableConfig | None 
         print(f"[graph state] failed to log state at {node_name}: {e}", flush=True)
 
 
-LLM_MODEL = "gpt-5.6-luna"
+LLM_MODEL = "gpt-6-luna"
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 chat_model = ChatOpenAI(model=LLM_MODEL, reasoning_effort="low")
