@@ -2,18 +2,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '@/AuthContext'
 import { toast } from 'sonner'
 import MemoryBubblesGrid from '@/components/memory/MemoryBubblesGrid'
+import MemoryGraphView from '@/components/memory/MemoryGraphView'
 import MemoryList from '@/components/memory/MemoryList'
 import MemoryDialog from '@/components/memory/MemoryDialog'
 import MemoryToolbar from '@/components/memory/MemoryToolbar'
 import { Button } from '@/components/ui/button'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { ArrowLeftIcon, Loader2, Moon, Sparkles, Sun } from 'lucide-react'
+import { ArrowLeftIcon, Bubbles, LayoutGrid, Loader2, Moon, Sparkles, Sun, Waypoints } from 'lucide-react'
 import { useTheme } from '@/ThemeContext'
 import { useNavigate } from 'react-router-dom'
 import { matchesFilters, NO_FILTERS, rankTags, type MemoryFilters } from '@/lib/memories'
 import { useMemoryInspector } from '@/hooks/use-memory-inspector'
 import { pluralize } from '@/lib/utils'
 import type { ConsolidationReport, Memory, MemoryMatch } from '@/types'
+
+type ViewMode = 'bubbles' | 'list' | 'graph'
+
+const VIEW_OPTIONS = [
+  { value: 'bubbles', label: 'Bubbles', icon: Bubbles },
+  { value: 'list', label: 'List', icon: LayoutGrid },
+  { value: 'graph', label: 'Graph', icon: Waypoints },
+]
 
 interface SearchState {
   query: string
@@ -24,7 +34,8 @@ export default function MemorySpacePage() {
   const [memories, setMemories] = useState<Memory[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const { user } = useAuth()
-  const [bubbleView, setBubbleView] = useState(true)
+  const [view, setView] = useState<ViewMode>('bubbles')
+  const [graphRefreshKey, setGraphRefreshKey] = useState(0)
   const { theme, toggleTheme } = useTheme()
   const navigate = useNavigate()
   const inspector = useMemoryInspector()
@@ -96,7 +107,15 @@ export default function MemorySpacePage() {
 
   function refreshAfterChange() {
     fetchMemories()
+    setGraphRefreshKey((key) => key + 1)
     if (search) handleSearch(search.query)
+  }
+
+  function handleGraphMemoryClick(memoryId: string) {
+    // The list only holds active memories, so superseded ones are fetched on demand.
+    const loaded = memories.find((memory) => memory.id === memoryId)
+    if (loaded) inspector.inspect(loaded)
+    else inspector.inspectById(memoryId)
   }
 
   async function handleConsolidate() {
@@ -138,20 +157,28 @@ export default function MemorySpacePage() {
               <Button
                 variant="outline"
                 className="cursor-pointer"
+                aria-label="Consolidate"
                 onClick={handleConsolidate}
                 disabled={isConsolidating || isLoading}
               >
                 {isConsolidating ? <Loader2 className="animate-spin" /> : <Sparkles />}
-                {isConsolidating ? 'Consolidating…' : 'Consolidate'}
+                <span className="hidden sm:inline">{isConsolidating ? 'Consolidating…' : 'Consolidate'}</span>
               </Button>
             </TooltipTrigger>
             <TooltipContent className="max-w-xs">
               <p>Looks for patterns across your recent events (episodic) and saves them as lasting facts or preferences (semantic). The original events are kept.</p>
             </TooltipContent>
           </Tooltip>
-          <Button onClick={() => setBubbleView(!bubbleView)} className="cursor-pointer">
-            {bubbleView ? 'List View' : 'Bubble View'}
-          </Button>
+          <Tabs value={view} onValueChange={(next) => setView(next as ViewMode)}>
+            <TabsList aria-label="View">
+              {VIEW_OPTIONS.map(({ value, label, icon: Icon }) => (
+                <TabsTrigger key={value} value={value} className="cursor-pointer">
+                  <Icon className="hidden sm:block" />
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
           <button
             onClick={toggleTheme}
             className="p-2 rounded-full cursor-pointer bg-white/30 dark:bg-gray-900/50 backdrop-blur-xl border border-white/30 dark:border-white/10 hover:bg-white/40 dark:hover:bg-gray-900/60 transition-all"
@@ -172,6 +199,8 @@ export default function MemorySpacePage() {
         <div className="flex items-center justify-center h-64">
           <p className="text-muted-foreground">No memories yet. Log a memory or start chatting to create memories!</p>
         </div>
+      ) : view === 'graph' ? (
+        <MemoryGraphView onMemoryClick={handleGraphMemoryClick} refreshKey={graphRefreshKey} />
       ) : (
         <>
           <MemoryToolbar
@@ -190,7 +219,7 @@ export default function MemorySpacePage() {
                 {search ? 'No memories match this search and filters.' : 'No memories match these filters.'}
               </p>
             </div>
-          ) : bubbleView ? (
+          ) : view === 'bubbles' ? (
             <MemoryBubblesGrid memories={visibleMemories} matches={matchById ?? undefined} onMemoryClick={inspector.inspect} />
           ) : (
             <MemoryList memories={visibleMemories} matches={matchById ?? undefined} onMemoryClick={inspector.inspect} />

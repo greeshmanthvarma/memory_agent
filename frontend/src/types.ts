@@ -44,6 +44,50 @@ export interface ConsolidationReport {
   skipped_duplicates: number
 }
 
+interface GraphNodeBase {
+  id: string
+  label: string
+}
+
+export interface MemoryGraphNode extends GraphNodeBase {
+  kind: "memory"
+  memory_id: string
+  memory_type: MemoryType
+  memory_category: MemoryCategory | null
+  memory_kind: MemoryKind
+  is_superseded: boolean
+  importance_score: number
+  tags: string[]
+}
+
+export interface EntityGraphNode extends GraphNodeBase {
+  kind: "entity"
+  entity_id: string
+  entity_type: string
+  aliases: string[]
+}
+
+export type GraphNode = MemoryGraphNode | EntityGraphNode
+
+export interface GraphEdge {
+  id: string
+  source: string
+  target: string
+  label: string
+  kind: "relation" | "mention" | "supersedes"
+  /** Relations only: the memory that stated it and when it was true. */
+  memory_id?: string
+  valid_from?: string
+  valid_to?: string | null
+}
+
+/** Response of GET /api/memory/graph. */
+export interface MemoryGraph {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+  stats: { memories: number; active_memories: number; entities: number; edges: number }
+}
+
 export interface Conversation {
   id: string
   title: string | null
