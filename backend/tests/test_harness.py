@@ -365,6 +365,12 @@ def test_retrieved_summary_preserves_graph_provenance():
     )
     assert [(m.via_graph, m.composite_score) for m in summaries] == [(False, 0.8), (True, 0.52)]
 
+    # Direct matches filling the cap must not hide the graph neighbors
+    crowded = [{"memory": _make_fake_memory(f"Match {i}"), "similarity": 0.9} for i in range(12)]
+    summaries = _summarize_retrieved([*crowded, {"memory": neighbor, "similarity": 0.0, "via_graph": True}])
+    assert len(summaries) == 10
+    assert summaries[-1].via_graph is True
+
 
 # ---------------------------------------------------------------------------
 # Real Postgres 16 + pgvector integration tests (run when TEST_DATABASE_URL set)

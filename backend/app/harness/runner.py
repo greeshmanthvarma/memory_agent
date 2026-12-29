@@ -29,6 +29,7 @@ from app.harness.prompts import (
     RESPONSE_SYSTEM_PROMPT,
     RETRY_CONTEXT_TEMPLATE,
     format_retrieval_results_for_prompt,
+    select_context_results,
 )
 from app.harness.provider import LLMProvider, get_default_provider
 from app.harness.tools import MemoryToolRegistry, translate_query_filters
@@ -69,7 +70,8 @@ def _normalize_query(q: str | None) -> str:
 
 def _summarize_retrieved(results: list[dict[str, Any]], max_items: int = 10) -> list[RetrievedMemorySummary]:
     summaries: list[RetrievedMemorySummary] = []
-    for item in results[:max_items]:
+    # Same selection the prompt uses, so graph neighbors the model saw stay visible in the trace.
+    for item in select_context_results(results, max_items):
         mem = item.get("memory")
         if mem is None:
             continue
