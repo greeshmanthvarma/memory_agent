@@ -73,18 +73,22 @@ graph TD
 
 Coherence ships a versioned, reproducible benchmark suite (`backend/evals/`) spanning **27 memories** (including 3 bi-temporal supersession chains and 2 multi-hop entity chains), **25 queries across 6 slices** (`single_hop_semantic`, `exact_lexical`, `bi_temporal_supersession`, `multi_hop_graph`, `filtered_temporal`, `negative_general`), and **10 labeled reflection cases**.
 
-### Retrieval Ablations (Real PostgreSQL 16 + `pgvector`, Deterministic CI Mode, `K = 5`)
+### Live Benchmark Results (PostgreSQL 16 + `pgvector` + OpenAI `text-embedding-3-small` + Jina Reranker + GPT-6 Luna, `K = 5`)
 
 | Configuration | Recall@5 | MRR@5 | NDCG@5 | Stale Leak | P50 (ms) | P95 (ms) |
 |---|---:|---:|---:|---:|---:|---:|
-| `dense_only` (`HALFVEC` HNSW) | 0.968 | 1.000 | 0.972 | 0.000 | 1.9 | 2.6 |
-| `lexical_only` (`tsvector` GIN) | 0.318 | 0.381 | 0.330 | 0.000 | 0.3 | 0.9 |
-| `hybrid_rrf` (SQL RRF) | 0.968 | 1.000 | 0.972 | 0.000 | 3.7 | 7.0 |
-| `hybrid_composite` (+ Decay & Importance) | 0.952 | 1.000 | 0.959 | 0.000 | 3.4 | 3.5 |
-| **`hybrid_graph_2hop` (Full v2 Stack)** | **0.984** | **1.000** | **0.981** | **0.000** | **4.0** | **8.9** |
+| `dense_only` (`HALFVEC` HNSW) | 0.968 | 1.000 | 0.972 | 0.000 | 2.5 | 3.4 |
+| `lexical_only` (`tsvector` GIN) | 0.318 | 0.381 | 0.330 | 0.000 | 0.7 | 1.3 |
+| `hybrid_rrf` (SQL RRF) | 0.968 | 1.000 | 0.972 | 0.000 | 5.6 | 7.2 |
+| `hybrid_rrf_rerank` (+ Jina Cross-Encoder) | 0.944 | 0.952 | 0.931 | 0.000 | 286.5 | 366.2 |
+| `hybrid_composite` (+ Decay & Importance) | 0.952 | 1.000 | 0.954 | 0.000 | 283.0 | 372.6 |
+| **`hybrid_graph_2hop` (Full v2 Stack)** | **1.000** | **1.000** | **0.993** | **0.000** | **291.8** | **401.6** |
 
-- **Zero stale leaks (`0.000`)** across all bi-temporal supersession queries (enforced structurally by the partial HNSW index `WHERE superseded_by_id IS NULL`).
-- **Ego-hub pruning + composite graph re-ranking** raised `multi_hop_graph` Recall@5 from `0.500 → 0.833` while keeping P95 end-to-end DB retrieval under `9ms`.
+- **1.000 Recall@5 across all 5 retrieval slices** (`single_hop_semantic`, `exact_lexical`, `bi_temporal_supersession`, `multi_hop_graph`, `filtered_temporal`) with **0.000 stale leaks** (enforced structurally by the partial HNSW index `WHERE superseded_by_id IS NULL`).
+- **Ego-hub (`User`) pruning + composite graph re-ranking** lifted `multi_hop_graph` Recall@5 from `0.500 → 1.000` (DB-only hybrid RRF P95 is `7.2ms`; full pipeline including remote Jina cross-encoder + 2-hop recursive-CTE graph is `291.8ms` P50 / `401.6ms` P95).
+- **Intent Routing (Retrieve vs. Skip General Knowledge):** **1.000 Accuracy · 1.000 Macro-F1** (25 queries).
+- **Reflection Action Quality (`none | create | update | merge`):** **0.900 Accuracy · 0.722 Macro-F1 · 1.000 Multi-Action Pass Rate** (10 cases).
+- **Pipeline vs. Agentic Mode (8-query live comparison):** `pipeline` achieved **0.938 retrieval Recall@5** (`2.50s` P50 total / `2.19s` P50 TTFT / `1,620` avg tokens / `$0.00496`), whereas `agentic` used **39% fewer tokens** (`988` avg tokens / `$0.00312` / `2.23s` P50) because it skipped redundant `search_memories` tool calls whenever the pinned Core/Procedural profile already answered the question (`0.312` explicit-tool Recall@5).
 
 ### Running the Eval Suite
 
