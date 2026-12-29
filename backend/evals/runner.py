@@ -90,8 +90,11 @@ from evals.dataset import (  # noqa: E402
     BENCH_MEMORIES,
     BENCH_QUERIES,
     BENCH_REFLECTION_CASES,
+    BenchEdge,
+    BenchMemory,
     BenchQuery,
 )
+from evals.stress_dataset import get_stress_suite  # noqa: E402
 from evals.metrics import (  # noqa: E402
     classification_f1,
     mrr_at_k,
@@ -226,8 +229,11 @@ async def _lexical_only_search(
 async def seed_benchmark_corpus(
     db: AsyncSession,
     embed_batch_fn: Callable[[list[str]], Awaitable[list[list[float]]]],
+    *,
+    memories: tuple[BenchMemory, ...] = BENCH_MEMORIES,
+    edges: tuple[BenchEdge, ...] = BENCH_EDGES,
 ) -> tuple[UserModel, dict[str, uuid.UUID]]:
-    """Create an isolated ephemeral user populated with COHERENCE_BENCH_V1 memories & graph."""
+    """Create an isolated ephemeral user populated with benchmark memories & graph."""
     uid = uuid7()
     suffix = uid.hex[-12:]
     user = UserModel(
@@ -240,11 +246,16 @@ async def seed_benchmark_corpus(
     await db.flush()
 
     now = datetime.now(timezone.utc)
-    vectors = await embed_batch_fn([m.content for m in BENCH_MEMORIES])
+    # Chunk embeddings in batches of 64 to respect API batch limits cleanly
+    vectors: list[list[float]] = []
+    mem_texts = [m.content for m in memories]
+    for start in range(0, len(mem_texts), 64):
+        vectors.extend(await embed_batch_fn(mem_texts[start : start + 64]))
+
     key_to_id: dict[str, uuid.UUID] = {}
     key_to_model: dict[str, MemoryModel] = {}
 
-    for spec, vec in zip(BENCH_MEMORIES, vectors):
+    for spec, vec in zip(memories, vectors):
         created = now - timedelta(days=spec.age_days)
         valid_to = (now - timedelta(days=spec.valid_to_age_days)) if spec.valid_to_age_days is not None else None
         row = MemoryModel(
@@ -269,7 +280,7 @@ async def seed_benchmark_corpus(
         key_to_model[spec.key] = row
 
     # Link supersession chains
-    for spec in BENCH_MEMORIES:
+    for spec in memories:
         if spec.supersedes_key:
             old_row = key_to_model[spec.supersedes_key]
             new_row = key_to_model[spec.key]
@@ -278,7 +289,7 @@ async def seed_benchmark_corpus(
 
     # Populate knowledge graph edges
     edges_by_mem: dict[str, list] = defaultdict(list)
-    for edge in BENCH_EDGES:
+    for edge in edges:
         edges_by_mem[edge.memory_key].append(edge)
 
     for mem_key, edge_specs in edges_by_mem.items():
@@ -322,8 +333,18 @@ async def run_retrieval_ablations(
     *,
     live: bool = False,
     k: int = 5,
+    suite: str = "v1",
+    distractors: int = 300,
+    use_reranker: bool = True,
 ) -> dict[str, Any]:
-    """Run all 6 retrieval ablations on COHERENCE_BENCH_V1 against real Postgres + pgvector."""
+    """Run all 7 retrieval ablations against real Postgres + pgvector (v1 golden or v2 100-query stress suite)."""
+    if suite == "v2":
+        memories, edges, queries = get_stress_suite(distractor_count=distractors)
+        bench_name = f"COHERENCE_BENCH_V2 ({len(memories)} memories, {len(queries)} queries)"
+    else:
+        memories, edges, queries = BENCH_MEMORIES, BENCH_EDGES, BENCH_QUERIES
+        bench_name = "COHERENCE_BENCH_V1"
+
     if live:
         embed_batch_fn = embed_texts
         embed_one_fn = embed_text
@@ -334,11 +355,14 @@ async def run_retrieval_ablations(
         async def embed_one_fn(text_val: str) -> list[float]:
             return deterministic_semantic_embed(text_val)
 
-    user, key_to_id = await seed_benchmark_corpus(db, embed_batch_fn)
+    user, key_to_id = await seed_benchmark_corpus(db, embed_batch_fn, memories=memories, edges=edges)
     uid = user.id
 
-    retrieval_queries = [q for q in BENCH_QUERIES if q.expected_memory_keys]
-    query_vectors = await embed_batch_fn([q.query for q in retrieval_queries])
+    retrieval_queries = [q for q in queries if q.expected_memory_keys]
+    query_vectors: list[list[float]] = []
+    q_texts = [q.query for q in retrieval_queries]
+    for start in range(0, len(q_texts), 64):
+        query_vectors.extend(await embed_batch_fn(q_texts[start : start + 64]))
 
     configs = [
         "markdown_working_only",
@@ -349,8 +373,8 @@ async def run_retrieval_ablations(
         "hybrid_composite",
         "hybrid_graph_2hop",
     ]
-    if not live:
-        # Without live Jina API key, avoid network attempts and log noise
+    if not live or not use_reranker:
+        # Avoid remote Jina API calls (offline mode or --no-rerank DB-only ablation)
         os.environ.pop("JINA_API_KEY", None)
         logging.getLogger("app.services.search_service").setLevel(logging.ERROR)
 
@@ -371,7 +395,7 @@ async def run_retrieval_ablations(
                     working_md = await compile_working_memory_index(uid, db)
                     retrieved_ids = [
                         str(key_to_id[m.key])
-                        for m in BENCH_MEMORIES
+                        for m in memories
                         if m.content in working_md
                     ]
                 elif cfg_name == "dense_only":
@@ -441,11 +465,13 @@ async def run_retrieval_ablations(
             await db.commit()
 
     return {
-        "benchmark": "COHERENCE_BENCH_V1",
+        "benchmark": bench_name,
+        "suite": suite,
         "mode": "live" if live else "deterministic_offline",
         "k": k,
-        "num_memories": len(BENCH_MEMORIES),
+        "num_memories": len(memories),
         "num_queries": len(retrieval_queries),
+        "total_queries": len(queries),
         "ablations": results_by_config,
     }
 
@@ -455,20 +481,20 @@ async def run_retrieval_ablations(
 # ---------------------------------------------------------------------------
 
 
-async def run_live_routing_eval() -> dict[str, Any]:
+async def run_live_routing_eval(queries: tuple[BenchQuery, ...] = BENCH_QUERIES) -> dict[str, Any]:
     provider = get_default_provider()
     y_true, y_pred = [], []
     prompt = QUERY_ANALYSIS_SYSTEM_PROMPT.format(retry_context=NO_RETRY_CONTEXT)
-    for q in BENCH_QUERIES:
+    for q in queries:
         out, _ = await provider.parse_structured(
             instructions=prompt,
             user_input=q.query,
             response_model=QueryAnalysisOutput,
         )
-        # Treat personal/ambiguous as retrieve vs general_knowledge as skip, plus exact 3-class
+        # Treat personal/ambiguous as retrieve vs general_knowledge as skip
         y_true.append("skip" if q.expected_intent == "general_knowledge" else "retrieve")
         y_pred.append("skip" if out.intent == "general_knowledge" else "retrieve")
-    return {"num_queries": len(BENCH_QUERIES), "routing_binary": classification_f1(y_true, y_pred)}
+    return {"num_queries": len(queries), "routing_binary": classification_f1(y_true, y_pred)}
 
 
 async def run_live_reflection_eval() -> dict[str, Any]:
@@ -651,6 +677,9 @@ def format_markdown_report(report: dict[str, Any]) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Coherence v2 evaluation & ablation suite")
     parser.add_argument("--live", action="store_true", help="Use live OpenAI + Jina APIs instead of deterministic offline vectors")
+    parser.add_argument("--no-rerank", action="store_true", help="Disable remote Jina reranker to measure pure Postgres pgvector + BM25 + graph")
+    parser.add_argument("--suite", choices=("v1", "v2"), default="v1", help="Benchmark suite: v1 (27 mem/25 q) or v2 (410 mem/100 q stress suite)")
+    parser.add_argument("--distractors", type=int, default=300, help="Number of hard distractor memories for --suite v2 (default: 300)")
     parser.add_argument("--k", type=int, default=5, help="Cutoff K for Recall@K, MRR@K, NDCG@K (default: 5)")
     parser.add_argument("--eval-routing", action="store_true", help="Run live intent-routing evaluation (requires --live)")
     parser.add_argument("--eval-reflection", action="store_true", help="Run live reflection action F1 evaluation (requires --live)")
@@ -668,10 +697,18 @@ def main() -> None:
         factory = async_sessionmaker(eng, class_=AsyncSession, expire_on_commit=False)
         try:
             async with factory() as db:
-                report = await run_retrieval_ablations(db, live=args.live, k=args.k)
+                report = await run_retrieval_ablations(
+                    db,
+                    live=args.live,
+                    k=args.k,
+                    suite=args.suite,
+                    distractors=args.distractors,
+                    use_reranker=not args.no_rerank,
+                )
 
             if args.live and args.eval_routing:
-                report["routing"] = await run_live_routing_eval()
+                _, _, routing_queries = get_stress_suite(args.distractors) if args.suite == "v2" else (None, None, BENCH_QUERIES)
+                report["routing"] = await run_live_routing_eval(routing_queries)
             if args.live and args.eval_reflection:
                 report["reflection"] = await run_live_reflection_eval()
             if args.live and args.compare_modes:

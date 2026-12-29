@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 
 from app.db_models import UserModel
 from evals.dataset import BENCH_EDGES, BENCH_MEMORIES, BENCH_QUERIES, BENCH_REFLECTION_CASES
+from evals.stress_dataset import get_stress_suite
 from evals.metrics import (
     classification_f1,
     mrr_at_k,
@@ -62,6 +63,22 @@ def test_benchmark_dataset_referential_integrity_and_slice_coverage():
     }
     for case in BENCH_REFLECTION_CASES:
         for k in case.existing_memory_keys:
+            assert k in keys
+
+
+def test_stress_suite_v2_integrity_and_scale():
+    memories, edges, queries = get_stress_suite(distractor_count=300, superseded_distractors=30)
+    assert len(memories) >= 400
+    assert len(queries) == 100
+    keys = {m.key for m in memories}
+    assert len(keys) == len(memories)
+    for m in memories:
+        if m.supersedes_key:
+            assert m.supersedes_key in keys
+    for edge in edges:
+        assert edge.memory_key in keys
+    for q in queries:
+        for k in q.expected_memory_keys + q.superseded_keys:
             assert k in keys
 
 

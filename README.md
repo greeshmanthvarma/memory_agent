@@ -70,26 +70,25 @@ graph TD
 
 ---
 
-## Evaluation & Benchmarks (`COHERENCE_BENCH_V1`)
+## Evaluation & Benchmarks (`COHERENCE_BENCH_V2`)
 
-Coherence ships a versioned, reproducible benchmark suite (`backend/evals/`) spanning **27 memories** (including 3 bi-temporal supersession chains and 2 multi-hop entity chains), **25 queries across 6 slices** (`single_hop_semantic`, `exact_lexical`, `bi_temporal_supersession`, `multi_hop_graph`, `filtered_temporal`, `negative_general`), and **10 labeled reflection cases**.
+Coherence ships a versioned, reproducible benchmark suite (`backend/evals/`) with both a fast CI golden suite (`--suite v1`: 27 memories, 25 queries) and a stress-tested benchmark (`--suite v2`: **410 memories** including 300 topically overlapping hard distractors and 35+ superseded chains, **100 queries across 6 slices**—85 retrieval + 15 negative general-knowledge—and 10 labeled reflection cases).
 
-### Live Benchmark Results (PostgreSQL 16 + `pgvector` + OpenAI `text-embedding-3-small` + Jina Reranker + GPT-6 Luna, `K = 5`)
+### Live Stress Benchmark (`COHERENCE_BENCH_V2` · 410 Memories · 85 Retrieval Queries · OpenAI `text-embedding-3-small` + PostgreSQL 16 `pgvector`, `K = 5`)
 
-| Configuration | Recall@5 | MRR@5 | NDCG@5 | Stale Leak | P50 (ms) | P95 (ms) |
-|---|---:|---:|---:|---:|---:|---:|
-| `dense_only` (`HALFVEC` HNSW) | 0.968 | 1.000 | 0.972 | 0.000 | 2.5 | 3.4 |
-| `lexical_only` (`tsvector` GIN) | 0.318 | 0.381 | 0.330 | 0.000 | 0.7 | 1.3 |
-| `hybrid_rrf` (SQL RRF) | 0.968 | 1.000 | 0.972 | 0.000 | 5.6 | 7.2 |
-| `hybrid_rrf_rerank` (+ Jina Cross-Encoder) | 0.944 | 0.952 | 0.931 | 0.000 | 286.5 | 366.2 |
-| `hybrid_composite` (+ Decay & Importance) | 0.952 | 1.000 | 0.954 | 0.000 | 283.0 | 372.6 |
-| **`hybrid_graph_2hop` (Full Stack)** | **1.000** | **1.000** | **0.993** | **0.000** | **291.8** | **401.6** |
+| Configuration | Recall@5 | MRR@5 | NDCG@5 | Multi-Hop Recall@5 | Stale Leak | P50 (ms) | P95 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `markdown_working_only` (`MEMORY.md` only) | 0.123 | 0.065 | 0.079 | 0.000 | 0.000 | 5.9 | 20.9 |
+| `lexical_only` (`tsvector` GIN) | 0.251 | 0.306 | 0.262 | 0.233 | 0.000 | 0.3 | 0.4 |
+| `dense_only` (`HALFVEC` HNSW) | 0.965 | 0.994 | 0.969 | 0.700 | 0.000 | 2.2 | 2.4 |
+| `hybrid_rrf` (SQL RRF) | 0.965 | 0.994 | 0.969 | 0.700 | 0.000 | 5.6 | 9.6 |
+| `hybrid_composite` (+ Decay & Importance) | 0.965 | 0.967 | 0.947 | 0.700 | 0.000 | 6.0 | 8.4 |
+| **`hybrid_graph_2hop` (Full Postgres Stack)** | **0.984** | **0.967** | **0.960** | **0.867** | **0.000** | **6.8** | **10.3** |
 
-- **1.000 Recall@5 across all 5 retrieval slices** (`single_hop_semantic`, `exact_lexical`, `bi_temporal_supersession`, `multi_hop_graph`, `filtered_temporal`) with **0.000 stale leaks** (enforced structurally by the partial HNSW index `WHERE superseded_by_id IS NULL`).
-- **2-hop recursive-CTE graph traversal** with ego-hub (`User`) pruning and composite re-ranking achieves **1.000 Recall@5** on multi-hop entity queries (DB-only hybrid RRF P95 is `7.2ms`; full pipeline including remote Jina cross-encoder + 2-hop graph is `291.8ms` P50 / `401.6ms` P95).
-- **Intent Routing (Retrieve vs. Skip General Knowledge):** **1.000 Accuracy · 1.000 Macro-F1** (25 queries).
-- **Reflection Action Quality (`none | create | update | merge`):** **0.900 Accuracy · 0.722 Macro-F1 · 1.000 Multi-Action Pass Rate** (10 cases).
-- **Pipeline vs. Agentic Mode (8-query live comparison):** `pipeline` achieved **0.938 retrieval Recall@5** (`2.50s` P50 total / `2.19s` P50 TTFT / `1,620` avg tokens / `$0.00496`), whereas `agentic` used **39% fewer tokens** (`988` avg tokens / `$0.00312` / `2.23s` P50) because it skipped redundant `search_memories` tool calls whenever the pinned Core/Procedural profile already answered the question (`0.312` explicit-tool Recall@5).
+- **98.4% Recall@5 across 410 memories (300 hard distractors) & 85 retrieval queries** at **10.3ms P95** end-to-end DB retrieval latency (`6.8ms` P50).
+- **+16.7 pts multi-hop recall lift** (`70.0% → 86.7%` Recall@5 across 5 two-hop entity chains) from recursive-CTE graph expansion with ego-hub (`User`) pruning (`93.3%` with Jina cross-encoder reranking).
+- **0.0% stale-fact leak rate** across 35+ superseded chains (enforced structurally by the partial HNSW index `WHERE superseded_by_id IS NULL`).
+- **Two-tier justification:** `markdown_working_only` covers core identity & style rules in `MEMORY.md` (`12.3%` overall Recall@5) while Postgres hybrid + 2-hop graph handles deep, lexical, temporal, and multi-hop recall (`98.4%`).
 
 ### Running the Eval Suite
 
@@ -98,11 +97,13 @@ cd backend
 
 # 1. Deterministic offline Postgres 16 + pgvector ablation suite (zero API keys required)
 TEST_DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5433/coherence" \
-  uv run python -m evals.runner
+  uv run python -m evals.runner --suite v2
 
-# 2. Full live benchmark (OpenAI text-embedding-3-small + Jina reranker + GPT-6 Luna)
-#    Evaluates retrieval ablations, intent routing F1, reflection F1, and Pipeline vs. Agentic mode:
-uv run python -m evals.runner --live --eval-routing --eval-reflection --compare-modes --json-out eval_results.json
+# 2. Live 410-memory / 100-query stress benchmark (real OpenAI embeddings + Postgres 16 pgvector)
+uv run python -m evals.runner --suite v2 --live --no-rerank --json-out eval_results.json
+
+# 3. Full live benchmark including Jina reranker, intent routing F1, and reflection F1:
+uv run python -m evals.runner --suite v2 --live --eval-routing --eval-reflection
 ```
 
 ---
