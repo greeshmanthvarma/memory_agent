@@ -14,9 +14,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.database import AsyncSessionLocal, engine
+from app.routers.apiKeyRoutes import api_key_router
 from app.routers.authRoutes import auth_router
 from app.routers.chatRoutes import chat_router
+from app.routers.mcpRoutes import mcp_router
 from app.routers.memoryRoutes import memory_router
+from app.routers.portabilityRoutes import portability_router
 from app.services.db_service import db_reap_stale_mutation_jobs
 from app.services.embedding_service import close_embedding_client
 from app.services.llm_service import close_llm_client, stop_mutation_worker
@@ -52,9 +55,14 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     )
 
 
+# Register portability_router before memory_router so static /export & /import
+# routes take priority over /api/memory/{memory_id}.
+app.include_router(portability_router)
 app.include_router(memory_router)
 app.include_router(auth_router)
 app.include_router(chat_router)
+app.include_router(api_key_router)
+app.include_router(mcp_router)
 
 
 @app.on_event("startup")

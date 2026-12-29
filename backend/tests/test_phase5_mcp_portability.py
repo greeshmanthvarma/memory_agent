@@ -442,3 +442,18 @@ async def test_portability_export_and_import_roundtrip_all_formats(db_session, t
         assert "sci-fi" in exp_res.text
 
 
+async def test_main_app_registers_phase5_routes_before_dynamic_memory_id(db_session, test_user):
+    from app.main import app as main_app
+
+    main_app.dependency_overrides[get_current_user] = lambda: test_user
+    main_app.dependency_overrides[get_db] = lambda: db_session
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main_app), base_url="http://test") as client:
+            assert (await client.get("/mcp")).status_code == 200
+            assert (await client.get("/api/mcp")).status_code == 200
+            assert (await client.get("/api/keys")).status_code == 200
+            assert (await client.get("/api/memory/export?format=json")).status_code == 200
+    finally:
+        main_app.dependency_overrides.clear()
+
+
