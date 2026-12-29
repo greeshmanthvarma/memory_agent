@@ -90,13 +90,13 @@ async def seed_demo(reset: bool = False, fake_embeddings: bool = False) -> None:
                 MessageModel(
                     conversation_id=conv.id,
                     role=MessageRole.USER,
-                    content="I just wrapped up my move from Austin to San Francisco and started at Meridian Labs!",
+                    content="I just wrapped up my move from Austin to San Francisco and started at Acme Corp!",
                     created_at=now - timedelta(days=14),
                 ),
                 MessageModel(
                     conversation_id=conv.id,
                     role=MessageRole.ASSISTANT,
-                    content="Huge congrats on both the move to San Francisco and joining Meridian Labs! How is the new neighborhood treating you so far?",
+                    content="Huge congrats on both the move to San Francisco and joining Acme Corp! How is the new neighborhood treating you so far?",
                     created_at=now - timedelta(days=14) + timedelta(seconds=8),
                 ),
             ]
@@ -122,8 +122,8 @@ async def seed_demo(reset: bool = False, fake_embeddings: bool = False) -> None:
             # Index 1: Current location (supersedes loc_old)
             {
                 "key": "loc_current",
-                "content": "Lives in San Francisco (Mission District) and works as a Staff AI Engineer at Meridian Labs.",
-                "summary_long": "Recently relocated from Austin to the Mission District in San Francisco to join Meridian Labs as a Staff AI Engineer.",
+                "content": "Lives in San Francisco (Mission District) and works as a Staff AI Engineer at Acme Corp.",
+                "summary_long": "Recently relocated from Austin to the Mission District in San Francisco to join Acme Corp as a Staff AI Engineer.",
                 "memory_type": MemoryType.IMPLICIT,
                 "kind": MemoryKind.CORE,
                 "memory_category": "fact",
@@ -258,7 +258,7 @@ async def seed_demo(reset: bool = False, fake_embeddings: bool = False) -> None:
             ("user", "User", "person", ["Demo"]),
             ("sf", "San Francisco", "location", ["SF", "Mission District"]),
             ("austin", "Austin", "location", ["Austin, TX"]),
-            ("meridian", "Meridian Labs", "organization", ["Meridian"]),
+            ("acme", "Acme Corp", "organization", ["Acme"]),
             ("tokyo", "Tokyo", "location", ["Omotesando"]),
             ("alex", "Alex", "person", []),
         ]
@@ -297,7 +297,7 @@ async def seed_demo(reset: bool = False, fake_embeddings: bool = False) -> None:
                     user_id=demo_user.id,
                     subject_id=entities_by_key["user"].id,
                     predicate="WORKS_AT",
-                    object_id=entities_by_key["meridian"].id,
+                    object_id=entities_by_key["acme"].id,
                     memory_id=created_by_key["loc_current"].id,
                     valid_from=now - timedelta(days=14),
                 ),

@@ -363,7 +363,7 @@ async def test_agentic_mode_runs_parallel_tool_calls_and_responds():
 
 
 def test_retrieved_summary_preserves_graph_provenance():
-    direct, neighbor = _make_fake_memory("Lives in San Francisco"), _make_fake_memory("Works at Meridian Labs")
+    direct, neighbor = _make_fake_memory("Lives in San Francisco"), _make_fake_memory("Works at Acme Corp")
     summaries = _summarize_retrieved(
         [
             {"memory": direct, "similarity": 0.9, "composite_score": 0.8},

@@ -343,7 +343,7 @@ async def test_portability_export_and_import_roundtrip_all_formats(db_session, t
     # 1. Import Markdown notes
     md_report = await import_memories(
         fmt="markdown",
-        data="# Core Profile\n- Works at Meridian Labs in San Francisco\n## Preferences\n- Loves spicy Sichuan food",
+        data="# Core Profile\n- Works at Acme Corp in San Francisco\n## Preferences\n- Loves spicy Sichuan food",
         user_id=test_user.id,
         db=db_session,
         embed_batch_fn=fake_batch_embed,
@@ -354,7 +354,7 @@ async def test_portability_export_and_import_roundtrip_all_formats(db_session, t
     # Re-importing same Markdown is 100% deduplicated
     md_repeat = await import_memories(
         fmt="markdown",
-        data="# Core Profile\n- Works at Meridian Labs in San Francisco\n## Preferences\n- Loves spicy Sichuan food",
+        data="# Core Profile\n- Works at Acme Corp in San Francisco\n## Preferences\n- Loves spicy Sichuan food",
         user_id=test_user.id,
         db=db_session,
         embed_batch_fn=fake_batch_embed,
@@ -369,11 +369,11 @@ async def test_portability_export_and_import_roundtrip_all_formats(db_session, t
 
     md_export = await export_user_memories(test_user.id, db_session, fmt="markdown")
     assert "# Coherence Memory Export" in md_export
-    assert "Meridian Labs" in md_export
+    assert "Acme Corp" in md_export
 
     sys_prompt = await export_user_memories(test_user.id, db_session, fmt="system_prompt")
     assert "<user_memory_profile>" in sys_prompt
-    assert "Meridian Labs" in sys_prompt
+    assert "Acme Corp" in sys_prompt
 
     # 3. Round-trip Coherence JSON import -> duplicates skipped cleanly
     json_report = await import_memories(

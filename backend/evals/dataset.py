@@ -94,7 +94,7 @@ BENCH_MEMORIES: tuple[BenchMemory, ...] = (
         access_count=5,
         supersedes_key="loc_austin_old",
     ),
-    # --- Bi-temporal career chain (Northstar -> Meridian Labs) ---
+    # --- Bi-temporal career chain (Northstar -> Acme Corp) ---
     BenchMemory(
         key="job_northstar_old",
         content="Worked as a backend engineer at Northstar Payments.",
@@ -106,8 +106,8 @@ BENCH_MEMORIES: tuple[BenchMemory, ...] = (
         valid_to_age_days=25,
     ),
     BenchMemory(
-        key="job_meridian_current",
-        content="Works as a Staff AI Engineer at Meridian Labs building memory infrastructure.",
+        key="job_acme_current",
+        content="Works as a Staff AI Engineer at Acme Corp building memory infrastructure.",
         kind="core",
         memory_category="fact",
         tags=("career", "work", "ai"),
@@ -360,7 +360,7 @@ BENCH_EDGES: tuple[BenchEdge, ...] = (
     BenchEdge("graph_oakhaven_gesha", "Oakhaven Roasters", "organization", "ROASTS", "Burundi Gesha", "product"),
     # Core identity edges
     BenchEdge("loc_sf_current", "User", "person", "LIVES_IN", "San Francisco", "location"),
-    BenchEdge("job_meridian_current", "User", "person", "WORKS_AT", "Meridian Labs", "organization"),
+    BenchEdge("job_acme_current", "User", "person", "WORKS_AT", "Acme Corp", "organization"),
 )
 
 BENCH_QUERIES: tuple[BenchQuery, ...] = (
@@ -470,7 +470,7 @@ BENCH_QUERIES: tuple[BenchQuery, ...] = (
         id="temp_02",
         slice="bi_temporal_supersession",
         query="Where do I work right now and what is my role?",
-        expected_memory_keys=("job_meridian_current",),
+        expected_memory_keys=("job_acme_current",),
         superseded_keys=("job_northstar_old",),
         expected_intent="personal",
     ),

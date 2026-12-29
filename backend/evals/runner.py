@@ -113,7 +113,7 @@ _CONCEPT_CLUSTERS: dict[str, tuple[str, ...]] = {
     "music_audio": ("audio", "music", "background", "playlist", "playlists", "ambient", "jazz", "electronic", "concentrate", "focus", "coding", "programming", "concert"),
     "coding_tools": ("package", "managers", "tooling", "tools", "python", "typescript", "pnpm", "uv", "pytest", "frontend"),
     "location_city": ("live", "lives", "lived", "city", "neighborhood", "mission", "district", "dolores", "francisco", "austin", "zilker", "apartment"),
-    "career_work": ("work", "works", "worked", "role", "job", "engineer", "staff", "meridian", "northstar", "career", "company"),
+    "career_work": ("work", "works", "worked", "role", "job", "engineer", "staff", "acme", "northstar", "career", "company"),
     "morning_drink": ("drink", "drinks", "morning", "matcha", "espresso", "coffee", "latte", "lattes", "uji", "standup"),
     "health_safety": ("health", "allergy", "peanut", "safety", "dental", "dentist", "cleaning", "appointment"),
 }
