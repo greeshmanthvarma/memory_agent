@@ -16,9 +16,9 @@ Coherence is a full-stack **personal memory engine and cross-agent memory layer*
 
 ## Key Capabilities
 
-- **Custom Async Agent Harness ([ADR-001](docs/adr-001-custom-agent-harness.md))** — Replaced LangGraph/LangChain with a typed, zero-framework async runner (`backend/app/harness/`) directly on OpenAI's async Responses API + a single `asyncpg` pool. Supports **two execution modes** (`Pipeline` deterministic RAG with active filter execution & retry loop vs. `Agentic` bounded parallel tool-calling loop), automatic token-budget context compaction (`conversation_compactions`), `asyncio.CancelledError` handling, and per-step DB tracing (`agent_runs` + `agent_run_steps`).
+- **Custom Async Agent Harness ([ADR-001](docs/adr-001-custom-agent-harness.md))** — Typed, zero-framework async runner (`backend/app/harness/`) built directly on OpenAI's async Responses API and a single `asyncpg` pool. Supports **two execution modes** (`Pipeline` deterministic RAG with active filter execution & retry loop vs. `Agentic` bounded parallel tool-calling loop), automatic token-budget context compaction (`conversation_compactions`), `asyncio.CancelledError` handling, and per-step DB tracing (`agent_runs` + `agent_run_steps`).
 - **Single-Store Hybrid Retrieval (`pgvector` + BM25/FTS + Reranking)** — Stores 1536-dim float16 embeddings (`HALFVEC(1536)`) with a **partial HNSW index** (`WHERE superseded_by_id IS NULL`) + `hnsw.iterative_scan = relaxed_order` alongside an auto-maintained `TSVECTOR` column (`lakebase_bm25` on Neon PG16+, `GIN` fallback locally). Fuses dense + lexical candidates with **SQL Reciprocal Rank Fusion (RRF)** in one query, then reranks asynchronously with **Jina cross-encoder** (`httpx.AsyncClient`).
-- **Cognitive Memory Engine v2**
+- **Cognitive Memory Engine**
   - **Multi-action atomic reflection** — Decomposes compound turns into independently undoable `create / update / merge` jobs in a Postgres `FOR UPDATE SKIP LOCKED` queue with exponential backoff retries and a stale-job reaper.
   - **Bi-temporal versioning & one-click ACID Undo** — Separates world time (`valid_from`, `valid_to`) from system time (`created_at`, `superseded_at`, `superseded_by_id`) and records exact `before_memory_ids` / `after_memory_ids` for deterministic single-transaction rollback.
   - **Recency × Importance × Relevance scoring + Pinned Core Profile** — Ebbinghaus exponential forgetting curve slowed by `access_count` reinforcement (with an `0.80` decay floor for `explicit`, `core`, and `procedural` memories), plus always-in-prompt core/procedural profile injection.
@@ -82,10 +82,10 @@ Coherence ships a versioned, reproducible benchmark suite (`backend/evals/`) spa
 | `hybrid_rrf` (SQL RRF) | 0.968 | 1.000 | 0.972 | 0.000 | 5.6 | 7.2 |
 | `hybrid_rrf_rerank` (+ Jina Cross-Encoder) | 0.944 | 0.952 | 0.931 | 0.000 | 286.5 | 366.2 |
 | `hybrid_composite` (+ Decay & Importance) | 0.952 | 1.000 | 0.954 | 0.000 | 283.0 | 372.6 |
-| **`hybrid_graph_2hop` (Full v2 Stack)** | **1.000** | **1.000** | **0.993** | **0.000** | **291.8** | **401.6** |
+| **`hybrid_graph_2hop` (Full Stack)** | **1.000** | **1.000** | **0.993** | **0.000** | **291.8** | **401.6** |
 
 - **1.000 Recall@5 across all 5 retrieval slices** (`single_hop_semantic`, `exact_lexical`, `bi_temporal_supersession`, `multi_hop_graph`, `filtered_temporal`) with **0.000 stale leaks** (enforced structurally by the partial HNSW index `WHERE superseded_by_id IS NULL`).
-- **Ego-hub (`User`) pruning + composite graph re-ranking** lifted `multi_hop_graph` Recall@5 from `0.500 → 1.000` (DB-only hybrid RRF P95 is `7.2ms`; full pipeline including remote Jina cross-encoder + 2-hop recursive-CTE graph is `291.8ms` P50 / `401.6ms` P95).
+- **2-hop recursive-CTE graph traversal** with ego-hub (`User`) pruning and composite re-ranking achieves **1.000 Recall@5** on multi-hop entity queries (DB-only hybrid RRF P95 is `7.2ms`; full pipeline including remote Jina cross-encoder + 2-hop graph is `291.8ms` P50 / `401.6ms` P95).
 - **Intent Routing (Retrieve vs. Skip General Knowledge):** **1.000 Accuracy · 1.000 Macro-F1** (25 queries).
 - **Reflection Action Quality (`none | create | update | merge`):** **0.900 Accuracy · 0.722 Macro-F1 · 1.000 Multi-Action Pass Rate** (10 cases).
 - **Pipeline vs. Agentic Mode (8-query live comparison):** `pipeline` achieved **0.938 retrieval Recall@5** (`2.50s` P50 total / `2.19s` P50 TTFT / `1,620` avg tokens / `$0.00496`), whereas `agentic` used **39% fewer tokens** (`988` avg tokens / `$0.00312` / `2.23s` P50) because it skipped redundant `search_memories` tool calls whenever the pinned Core/Procedural profile already answered the question (`0.312` explicit-tool Recall@5).
@@ -185,4 +185,4 @@ Create a scoped `coh_` API key in **Integrations** (`/app/integrations`) or via 
 ---
 
 ## Architecture Decision Records
-- [ADR-001: Migrating from LangGraph to a Custom Async Agent Harness](docs/adr-001-custom-agent-harness.md)
+- [ADR-001: Custom Async Agent Harness](docs/adr-001-custom-agent-harness.md)
