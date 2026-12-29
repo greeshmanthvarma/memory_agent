@@ -33,6 +33,9 @@ def normalize_async_database_url(raw_url: str | None) -> tuple[str, dict]:
         normalized = urlunparse(parsed._replace(query=""))
     if "neon.tech" in original or "sslmode=require" in original.lower():
         connect_args["ssl"] = True
+    if "neon.tech" in original or "-pooler" in original:
+        # Avoid asyncpg prepared-statement plan invalidation across PgBouncer / schema changes
+        connect_args["statement_cache_size"] = 0
 
     return normalized, connect_args
 

@@ -53,7 +53,7 @@ def test_normalize_async_database_url_neon_ssl_and_query_strip():
     raw = "postgresql://user:pass@ep-cool.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
     url, connect_args = normalize_async_database_url(raw)
     assert url == "postgresql+asyncpg://user:pass@ep-cool.us-east-2.aws.neon.tech/neondb"
-    assert connect_args == {"ssl": True}
+    assert connect_args == {"ssl": True, "statement_cache_size": 0}
 
 
 def test_normalize_async_database_url_local_plain():
