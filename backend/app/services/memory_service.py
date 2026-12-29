@@ -101,6 +101,7 @@ async def create_memory(
     db: AsyncSession,
     bypass_similarity_check: bool = False,
     commit: bool = True,
+    exclude_duplicate_ids: list[uuid.UUID] | None = None,
 ) -> dict:
     """
     Create a memory in Postgres (including pgvector HALFVEC embedding + auto TSVECTOR).
@@ -120,7 +121,10 @@ async def create_memory(
             dense_embedding,
             user_id=user_id,
             db=db,
+            limit=5 + len(exclude_duplicate_ids or []),
         )
+        if exclude_duplicate_ids:
+            similar_memories = [m for m in similar_memories if m["id"] not in exclude_duplicate_ids]
         if similar_memories:
             db_similar = await db_get_memory_by_id(similar_memories[0]["id"], user_id, db)
             return {
@@ -245,7 +249,7 @@ async def discard_mutation_job(
         select(MemoryMutationQueueModel).where(
             MemoryMutationQueueModel.id == job_id,
             MemoryMutationQueueModel.user_id == user_id,
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     )
     job = result.scalar_one_or_none()
     if job is None:
@@ -262,6 +266,12 @@ async def discard_mutation_job(
         # 1. Restore all superseded memories back to active
         for old_id in before_ids:
             try:
+                old = await db_get_memory_by_id(old_id, user_id, db)
+                if old.superseded_by_id not in after_ids:
+                    continue
+                if old.valid_to is not None and old.valid_to == old.superseded_at:
+                    previous = job.payload.get("previous_valid_to", {}).get(str(old_id))
+                    old.valid_to = datetime.fromisoformat(previous) if previous else None
                 await db_update_memory(
                     old_id,
                     user_id,

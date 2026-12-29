@@ -12,7 +12,8 @@ from app.harness.types import QueryAnalysisOutput, ReflectionBatchOutput, Reflec
 from app.models import MemoryCreate
 from app.services.scoring_service import compute_composite_score
 from app.services import llm_service
-from app.services.db_service import db_mark_mutation_done
+from app.services.contradiction_service import ContradictionCheckOutput, detect_contradictions
+from app.services.db_service import db_enqueue_memory_mutation, db_mark_mutation_done
 from app.services.memory_service import create_memory, discard_mutation_job, get_memory_by_query
 from app.utils.ids import uuid7
 from tests.conftest import make_unit_vector
@@ -116,3 +117,57 @@ async def test_pinned_profile_in_both_modes(mode, db_session, test_user):
     assert "Core user profile & preferences" in prompt
     assert prompt.index("Lives in Seattle") < prompt.index("Use metric")
     assert "Other fact" not in prompt and "Expired fact" not in prompt
+
+
+async def test_no_candidates_skips_contradiction_provider():
+    provider = AsyncMock()
+    result = await detect_contradictions("Lives in Portland", [], provider)
+    assert not result.has_contradiction
+    provider.parse_structured.assert_not_awaited()
+
+
+@pytest.mark.parametrize("scheduled", [False, True])
+async def test_contradiction_closes_only_candidate_and_undo_restores_validity(
+    db_session, test_user, monkeypatch, scheduled,
+):
+    uid = test_user.id
+    expiration = datetime.now(timezone.utc) + timedelta(days=10) if scheduled else None
+    vector = make_unit_vector(8)
+    old = (await create_memory(MemoryCreate(content="Lives in Austin", valid_to=expiration),
+                               vector, uid, db_session))["memory"]
+    unrelated = (await create_memory(MemoryCreate(content="Likes jazz"),
+                                     make_unit_vector(9), uid, db_session))["memory"]
+    action = ReflectionOutput(action="create", reasoning="moved", memory_content="Lives in Boston")
+    job_id = await db_enqueue_memory_mutation(uid, action.model_dump(), db_session)
+    provider = AsyncMock()
+    provider.parse_structured.return_value = (ContradictionCheckOutput(
+        has_contradiction=True, resolution="supersede", reasoning="new home",
+        conflicting_memory_ids=[str(old.id), str(unrelated.id), "invalid"],
+    ), None)
+    # Even near-identical embeddings must allow a confirmed correction through dedup.
+    monkeypatch.setattr(llm_service, "embed_text", AsyncMock(return_value=vector))
+    before, after = await llm_service.apply_memory_action(action, db_session, uid,
+                                                          provider=provider, job_id=job_id)
+    assert before == [old.id] and len(after) == 1
+    await db_mark_mutation_done(job_id, db_session, before, after)
+    db_session.expire_all()
+    row = await db_session.get(MemoryModel, old.id)
+    assert row.superseded_by_id == after[0]
+    assert row.valid_to == row.superseded_at and row.valid_to is not None
+    assert (await db_session.get(MemoryModel, unrelated.id)).superseded_by_id is None
+    await discard_mutation_job(job_id, uid, db_session)
+    await db_session.refresh(row)
+    assert row.superseded_at is row.superseded_by_id is None
+    assert row.valid_to == expiration
+    assert await db_session.get(MemoryModel, after[0]) is None
+
+
+async def test_contradiction_provider_failure_does_not_abort_creation(db_session, test_user, monkeypatch):
+    await create_memory(MemoryCreate(content="Likes jazz"), make_unit_vector(1), test_user.id, db_session)
+    action = ReflectionOutput(action="create", reasoning="new", memory_content="Likes blues")
+    provider = AsyncMock()
+    provider.parse_structured.side_effect = RuntimeError("offline")
+    monkeypatch.setattr(llm_service, "embed_text", AsyncMock(return_value=make_unit_vector(1, 2, 1)))
+    before, after = await llm_service.apply_memory_action(action, db_session, test_user.id, provider=provider)
+    provider.parse_structured.assert_awaited_once()
+    assert not before and len(after) == 1

@@ -9,15 +9,17 @@ Chat execution is handled by `app.harness.HarnessRunner`; this module owns:
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import logging
 from typing import Any, AsyncIterator, Dict, List
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import AsyncSessionLocal
-from app.db_models import UserModel
+from app.db_models import MemoryModel, MemoryMutationQueueModel, UserModel
 from app.harness.context import count_message_tokens
 from app.harness.prompts import (
     REFLECTION_SYSTEM_PROMPT,
@@ -25,7 +27,7 @@ from app.harness.prompts import (
     build_summary_prompt,
     format_retrieval_results_for_prompt,
 )
-from app.harness.provider import close_default_provider, get_default_provider
+from app.harness.provider import LLMProvider, close_default_provider, get_default_provider
 from app.harness.runner import HarnessRunner
 from app.harness.types import (
     AgentMode,
@@ -36,6 +38,11 @@ from app.harness.types import (
     RunEvent,
 )
 from app.models import MemoryCreate, MemoryUpdate, Message
+from app.services.contradiction_service import (
+    active_fact_conditions,
+    detect_contradictions,
+    find_candidate_conflicts,
+)
 from app.services.db_service import (
     db_claim_next_mutation_job,
     db_enqueue_memory_mutation,
@@ -143,6 +150,7 @@ async def run_mutation_worker() -> None:
                             session,
                             job.user_id,
                             conv_uuid,
+                            job_id=job.id,
                         )
                         # Commit the write and its undo record together.
                         await db_mark_mutation_done(
@@ -206,6 +214,8 @@ async def apply_memory_action(
     db: AsyncSession,
     user_id: uuid.UUID,
     conversation_id: uuid.UUID | None = None,
+    provider: LLMProvider | None = None,
+    job_id: uuid.UUID | None = None,
 ) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
     """
     Apply a reflection mutation within the caller's AsyncSession transaction (no intermediate commits).
@@ -215,7 +225,7 @@ async def apply_memory_action(
         return [], []
 
     valid_ids: list[uuid.UUID] = []
-    for raw in reflection.target_memory_ids or []:
+    for raw in reflection.target_memory_ids if reflection.action in ("update", "merge") else []:
         raw_str = str(raw).strip()
         if not raw_str:
             continue
@@ -233,6 +243,29 @@ async def apply_memory_action(
         return [], []
 
     dense_embedding = await embed_text(reflection.memory_content)
+    conflicts: list[MemoryModel] = []
+    if (reflection.action == "create" and reflection.memory_category != "event"
+            and reflection.kind != "episodic"):
+        try:
+            async with db.begin_nested():
+                candidates = await find_candidate_conflicts(
+                    reflection.memory_content, dense_embedding, user_id, db,
+                )
+                decision = await detect_contradictions(reflection.memory_content, candidates, provider)
+                if decision.has_contradiction and decision.resolution == "supersede":
+                    requested = set(decision.conflicting_memory_ids)
+                    ids = [c["id"] for c in candidates if str(c["id"]) in requested]
+                    # Recheck ownership and validity after the model call, under lock.
+                    conflicts = list(await db.scalars(
+                        select(MemoryModel)
+                        .where(*active_fact_conditions(user_id), MemoryModel.id.in_(ids))
+                        .order_by(MemoryModel.id).with_for_update()
+                        .execution_options(populate_existing=True)
+                    ))
+        except Exception:
+            conflicts = []
+            logger.warning("Skipping failed contradiction check", exc_info=True)
+
     memory_create = MemoryCreate(
         content=reflection.memory_content,
         memory_type="implicit",
@@ -250,39 +283,34 @@ async def apply_memory_action(
         user_id,
         db,
         bypass_similarity_check=bypass_dedup,
+        exclude_duplicate_ids=[m.id for m in conflicts],
         commit=False,
     )
     if result["is_duplicate"]:
         return [], []
 
     new_memory_id: uuid.UUID = result["memory"].id
-    before_ids: list[uuid.UUID] = []
-    after_ids: list[uuid.UUID] = [new_memory_id]
-
-    if reflection.action == "update":
-        old_id = valid_ids[0]
-        await update_memory(
-            old_id,
-            MemoryUpdate(superseded_by_id=new_memory_id),
-            None,
-            user_id,
-            db,
-            commit=False,
-        )
-        before_ids = [old_id]
-    elif reflection.action == "merge":
+    if conflicts:
+        closed_at = datetime.now(timezone.utc)
+        # Preserve scheduled expirations in the job JSON without a schema change.
+        previous = {str(m.id): m.valid_to.isoformat() for m in conflicts if m.valid_to}
+        if previous and job_id:
+            job = await db.get(MemoryMutationQueueModel, job_id)
+            if job and job.user_id == user_id:
+                job.payload = {**job.payload, "previous_valid_to": previous}
+        for old in conflicts:
+            old.superseded_by_id = new_memory_id
+            old.superseded_at = old.valid_to = closed_at
+        await db.flush()
+        valid_ids = [m.id for m in conflicts]
+    else:
         for target_id in valid_ids:
             await update_memory(
-                target_id,
-                MemoryUpdate(superseded_by_id=new_memory_id),
-                None,
-                user_id,
-                db,
-                commit=False,
+                target_id, MemoryUpdate(superseded_by_id=new_memory_id), None,
+                user_id, db, commit=False,
             )
-        before_ids = list(valid_ids)
 
-    return before_ids, after_ids
+    return valid_ids, [new_memory_id]
 
 
 # ---------------------------------------------------------------------------
