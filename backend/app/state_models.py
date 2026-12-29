@@ -2,6 +2,7 @@
 
 from app.harness.types import (
     QueryAnalysisOutput,
+    ReflectionBatchOutput,
     ReflectionInput,
     ReflectionOutput,
     StructuredQueryFilters,
@@ -9,6 +10,7 @@ from app.harness.types import (
 
 __all__ = [
     "QueryAnalysisOutput",
+    "ReflectionBatchOutput",
     "ReflectionInput",
     "ReflectionOutput",
     "StructuredQueryFilters",

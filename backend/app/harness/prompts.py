@@ -94,7 +94,16 @@ You will be given:
 - The assistant's response
 - Existing memories retrieved for this turn
 
-## Actions (choose ONE)
+Return {"actions": [...]} with one action per independent fact. Split compound turns:
+"I moved to Seattle and prefer tea" gives two actions, one for residence and one for tea.
+Only store facts supported by the user. Use each target UUID at most once.
+Return an empty list if nothing is worth storing. Leave conversation_id null.
+For each action set kind to semantic (fact or preference), episodic (event),
+procedural (standing instruction) or core (essential identity or constraint).
+Rate importance_score from 1 to 10: 1–3 routine detail, 4–6 useful fact,
+7–8 recurring preference or major change, 9–10 essential long-term constraint.
+
+## Actions (choose one per atomic memory)
 - **none**: Casual/factual turn, temporary request, vague statement, or already captured in existing memories.
 - **create**: Reveals something new, specific, and durable about the user worth remembering.
 - **update**: Refines, corrects, or extends ONE existing memory. Always prefer update over create when a relevant memory exists. Provide exactly ONE UUID in `target_memory_ids`.
@@ -114,7 +123,7 @@ Assistant response: {assistant_response}
 Existing retrieved memories:
 {memory_context}
 
-Decide what memory action to take based on this conversation turn.
+Return the atomic memory actions for this conversation turn.
 """
 
 

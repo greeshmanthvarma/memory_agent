@@ -8,7 +8,7 @@ import json
 from typing import Any, Literal, Union
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.utils.ids import uuid7
 
@@ -50,6 +50,17 @@ class ReflectionOutput(BaseModel):
     memory_category: Literal["fact", "preference", "event"] | None = None
     tags: list[str] = Field(default_factory=list)
     conversation_id: str | None = None
+    importance_score: float = 5.0
+    kind: Literal["semantic", "episodic", "procedural", "core"] | None = None
+
+    @field_validator("importance_score")
+    @classmethod
+    def clamp_importance(cls, value: float) -> float:
+        return min(10.0, max(1.0, value))
+
+
+class ReflectionBatchOutput(BaseModel):
+    actions: list[ReflectionOutput]
 
 
 class ReflectionInput(BaseModel):

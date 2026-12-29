@@ -29,6 +29,7 @@ from app.harness.provider import close_default_provider, get_default_provider
 from app.harness.runner import HarnessRunner
 from app.harness.types import (
     AgentMode,
+    ReflectionBatchOutput,
     ReflectionInput,
     ReflectionOutput,
     RunConfig,
@@ -143,17 +144,16 @@ async def run_mutation_worker() -> None:
                             job.user_id,
                             conv_uuid,
                         )
-                        await session.commit()
+                        # Commit the write and its undo record together.
+                        await db_mark_mutation_done(
+                            job.id,
+                            session,
+                            before_memory_ids=before_ids,
+                            after_memory_ids=after_ids,
+                        )
                     except Exception:
                         await session.rollback()
                         raise
-                async with AsyncSessionLocal() as session:
-                    await db_mark_mutation_done(
-                        job.id,
-                        session,
-                        before_memory_ids=before_ids,
-                        after_memory_ids=after_ids,
-                    )
             except Exception as exc:
                 logger.warning("[mutation worker] FAILED job_id=%s error=%s", job.id, exc)
                 try:
@@ -186,16 +186,16 @@ async def reflection(input: ReflectionInput) -> None:
         response, _usage = await provider.parse_structured(
             instructions=REFLECTION_SYSTEM_PROMPT,
             user_input=user_prompt,
-            response_model=ReflectionOutput,
+            response_model=ReflectionBatchOutput,
         )
-        response.conversation_id = str(input.conversation_id)
         async with AsyncSessionLocal() as session:
-            await enqueue_memory_action(
-                session,
-                response,
-                input.user_id,
-                trigger_run_id=input.trigger_run_id,
-            )
+            for action in response.actions:
+                if action.action == "none" or not action.memory_content:
+                    continue
+                action.conversation_id = str(input.conversation_id)
+                await enqueue_memory_action(
+                    session, action, input.user_id, trigger_run_id=input.trigger_run_id,
+                )
     except Exception as exc:
         logger.exception("[reflection] Reflection/mutation failed: %s", exc)
         raise Exception(f"Error reflecting: {exc}") from exc
@@ -221,8 +221,9 @@ async def apply_memory_action(
             continue
         try:
             target_uuid = parse_uuid(raw_str)
-            await db_get_memory_by_id(target_uuid, user_id, db)
-            valid_ids.append(target_uuid)
+            target = await db_get_memory_by_id(target_uuid, user_id, db)
+            if target.superseded_by_id is None and target_uuid not in valid_ids:
+                valid_ids.append(target_uuid)
         except ValueError:
             logger.info("[reflection] Skipping invalid target id=%s for user_id=%s", raw_str, user_id)
 
@@ -236,6 +237,8 @@ async def apply_memory_action(
         content=reflection.memory_content,
         memory_type="implicit",
         memory_category=reflection.memory_category,
+        importance_score=reflection.importance_score,
+        kind=reflection.kind,
         source="chat",
         tags=reflection.tags or [],
         conversation_id=conversation_id,
