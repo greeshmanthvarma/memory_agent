@@ -153,6 +153,13 @@ def relative_time_str(created_at: Any) -> str:
     return f"{delta.days // 365} years ago"
 
 
+def select_context_results(results: list[dict[str, Any]], max_items: int) -> list[dict[str, Any]]:
+    """Include up to two related facts even when direct matches fill the context."""
+    direct = [item for item in results if not item.get("via_graph")]
+    graph = [item for item in results if item.get("via_graph")][:min(2, max(0, max_items - 1))]
+    return direct[:max_items - len(graph)] + graph
+
+
 def format_retrieval_results_for_prompt(results: list[dict[str, Any]], max_items: int = 5) -> str:
     if not results:
         return "(No relevant memories retrieved.)"
@@ -163,9 +170,10 @@ def format_retrieval_results_for_prompt(results: list[dict[str, Any]], max_items
         return getattr(obj, key, default)
 
     lines: list[str] = []
-    for item in results[:max_items]:
+    for item in select_context_results(results, max_items):
         memory = item.get("memory")
-        similarity = float(item.get("similarity", 0.0) or 0.0)
+        rank = (f"Related via {item['entity_name']} ({item['predicate']}, {item['hop_distance']} hops)"
+                if item.get("via_graph") else f"Relevance: {float(item.get('similarity') or 0.0):.2f}")
         if not memory:
             continue
         content = _field(memory, "content", "")
@@ -181,7 +189,7 @@ def format_retrieval_results_for_prompt(results: list[dict[str, Any]], max_items
         validity_note = f", Valid Until: {valid_to.strftime('%Y-%m-%d')}" if isinstance(valid_to, datetime) else ""
         lines.append(
             f"Memory ID {_field(memory, 'id', '')}: {content}\n"
-            f"  Type: {memory_type}, Kind: {kind}, Category: {category or 'unspecified'}, Relevance: {similarity:.2f}\n"
+            f"  Type: {memory_type}, Kind: {kind}, Category: {category or 'unspecified'}, {rank}\n"
             f"  Tags: {tags_str}, Created: {time_str} ({created_iso}){validity_note}"
         )
     return "\n\n".join(lines) if lines else "(No relevant memories retrieved.)"

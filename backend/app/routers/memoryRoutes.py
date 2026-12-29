@@ -18,6 +18,7 @@ from app.services.db_service import (
     db_get_memory_history as db_get_memory_history_service,
 )
 from app.services.embedding_service import embed_text
+from app.services.graph_service import get_user_memory_graph
 from app.services.memory_service import (
     create_memory as create_memory_service,
     db_memory_to_memory,
@@ -147,6 +148,14 @@ async def get_mutation_queue(
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@memory_router.get("/graph")
+async def get_memory_graph(
+    user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    return await get_user_memory_graph(user.id, db)
 
 
 @memory_router.get("/{memory_id}/history")

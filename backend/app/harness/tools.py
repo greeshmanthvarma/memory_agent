@@ -8,6 +8,7 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.harness.prompts import select_context_results
 from app.harness.types import StructuredQueryFilters
 from app.services.db_service import db_get_memory_history
 from app.services.embedding_service import embed_text
@@ -168,9 +169,9 @@ class MemoryToolRegistry:
             if not results:
                 return "No matching memories found.", []
             lines = []
-            for item in results[:8]:
+            for item in select_context_results(results, 8):
                 mem = item["memory"]
-                sim = float(item.get("similarity", 0.0))
+                sim = float(item.get("graph_score", item["similarity"]))
                 tags = ", ".join(mem.tags) if getattr(mem, "tags", None) else "none"
                 lines.append(
                     f"- [id={mem.id}] ({mem.memory_type}, {mem.memory_category or mem.kind}, score={sim:.2f}, tags={tags}) {mem.content}"

@@ -18,6 +18,7 @@ from app.services.db_service import (
     db_mark_mutation_failed,
     db_reap_stale_mutation_jobs,
 )
+from app.services.graph_service import GraphExtractionOutput
 from app.services.llm_service import apply_memory_action
 from app.services.memory_service import (
     check_similar_memories,
@@ -270,7 +271,11 @@ async def test_apply_memory_action_merge_history_and_acid_discard_rollback(db_se
     claimed = await db_claim_next_mutation_job(db_session)
     assert claimed is not None and claimed.id == job_id
 
-    with patch("app.services.llm_service.embed_text", new=AsyncMock(return_value=vec_merged)):
+    with (
+        patch("app.services.llm_service.embed_text", new=AsyncMock(return_value=vec_merged)),
+        patch("app.services.llm_service.extract_graph_from_memory",
+              new=AsyncMock(return_value=GraphExtractionOutput(entities=[], edges=[]))),
+    ):
         before_ids, after_ids = await apply_memory_action(merge_output, db_session, test_user.id)
         await db_session.commit()
 

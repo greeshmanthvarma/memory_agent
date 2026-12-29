@@ -94,7 +94,9 @@ def _merge_retrieval_results(existing: list[dict[str, Any]], incoming: list[dict
         if mem is None:
             continue
         mid = mem.id
-        if mid not in seen or float(r.get("similarity", 0.0)) > float(seen[mid].get("similarity", 0.0)):
+        if mid not in seen or (not r.get("via_graph") and seen[mid].get("via_graph")) or (
+            float(r.get("similarity", 0.0)) > float(seen[mid].get("similarity", 0.0))
+        ):
             seen[mid] = r
     return sorted(seen.values(), key=lambda x: float(x.get("composite_score", x.get("similarity", 0.0))), reverse=True)
 

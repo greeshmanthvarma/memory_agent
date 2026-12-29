@@ -24,6 +24,7 @@ from app.services.db_service import (
     db_touch_memories_accessed,
     db_update_memory,
 )
+from app.services.graph_service import expand_memories_via_graph
 from app.services.scoring_service import compute_composite_score
 from app.services.search_service import (
     SearchFilters,
@@ -166,6 +167,7 @@ async def get_memory_by_query(
     top_n: int = 10,
     filters: SearchFilters | None = None,
     touch_accessed: bool = True,
+    include_graph_expansion: bool = True,
 ) -> List[dict]:
     """Run hybrid dense+BM25/FTS SQL RRF search + Jina reranking and return full Memory schemas."""
     ranked = await hybrid_search_and_rerank(
@@ -191,6 +193,24 @@ async def get_memory_by_query(
         for item in ranked
     ]
 
+    memories.sort(key=lambda x: x["composite_score"], reverse=True)
+    if include_graph_expansion:
+        neighbors = await expand_memories_via_graph(
+            [item["memory"].id for item in memories], user_id, db, filters=filters,
+        )
+        for neighbor in neighbors:
+            score = memories[0]["composite_score"] * 0.65 ** neighbor["hop_distance"]
+            memories.append({
+                **neighbor,
+                "memory": db_memory_to_memory(neighbor["memory"]),
+                "via_graph": True,
+                "graph_score": score,
+                "composite_score": score,
+                # Graph neighbors have no raw reranker score.
+                "similarity": 0.0,
+                "rrf_score": 0.0,
+            })
+
     if touch_accessed:
         try:
             await db_touch_memories_accessed([m["memory"].id for m in memories], user_id, db)
@@ -198,7 +218,7 @@ async def get_memory_by_query(
             # Never fail retrieval if touch telemetry fails
             pass
 
-    return sorted(memories, key=lambda x: x["composite_score"], reverse=True)
+    return memories
 
 
 async def update_memory(

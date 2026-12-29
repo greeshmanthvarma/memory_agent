@@ -52,6 +52,7 @@ from app.services.db_service import (
     db_reap_stale_mutation_jobs,
 )
 from app.services.embedding_service import embed_text
+from app.services.graph_service import extract_graph_from_memory, upsert_memory_graph
 from app.services.memory_service import create_memory, update_memory
 from app.utils.ids import parse_uuid
 
@@ -309,6 +310,15 @@ async def apply_memory_action(
                 target_id, MemoryUpdate(superseded_by_id=new_memory_id), None,
                 user_id, db, commit=False,
             )
+
+    try:
+        extraction = await extract_graph_from_memory(reflection.memory_content, provider)
+        if extraction.entities or extraction.edges:
+            # An invalid graph write must not poison the outer memory transaction.
+            async with db.begin_nested():
+                await upsert_memory_graph(new_memory_id, user_id, extraction, db)
+    except Exception:
+        logger.warning("Skipping failed memory graph extraction", exc_info=True)
 
     return valid_ids, [new_memory_id]
 
