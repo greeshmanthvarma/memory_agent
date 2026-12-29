@@ -7,16 +7,24 @@ import httpx
 import pytest
 
 from app.database import get_db
+from app.harness.types import ReflectionBatchOutput, ReflectionOutput
 from app.mcp.server import MCP_PROTOCOL_VERSION
 from app.middleware.auth import get_current_user
 from app.routers.apiKeyRoutes import api_key_router
 from app.routers.mcpRoutes import mcp_router
+from app.routers.portabilityRoutes import portability_router
 from app.services.api_key_service import (
     authenticate_bearer_api_key,
     create_api_key,
     hash_api_key,
     revoke_api_key,
     validate_scopes,
+)
+from app.services.portability_service import (
+    export_user_memories,
+    import_memories,
+    parse_chatgpt_export,
+    parse_markdown_notes,
 )
 from tests.conftest import make_unit_vector
 
@@ -249,4 +257,188 @@ async def test_mcp_server_tools_resources_and_scope_enforcement(db_session, test
         prof_text = prof.json()["result"]["contents"][0]["text"]
         assert "Lives in San Francisco" in prof_text
         assert "Always reply in concise bullets" in prof_text
+
+
+def test_parse_markdown_notes_extracts_headings_as_tags_and_skips_code_fences():
+    md = """
+# Core Profile
+- Lives in San Francisco and builds AI agents
+
+## Preferences
+- Prefers concise technical bullet points
+
+```python
+# Should be ignored
+x = 1
+```
+
+## Events
+1. Completed a 5-mile trail run in Marin
+"""
+    items = parse_markdown_notes(md)
+    assert len(items) == 3
+    assert items[0].kind == "core" and items[0].tags == ["core-profile"]
+    assert items[1].memory_category == "preference" and items[1].tags == ["preferences"]
+    assert items[2].kind == "episodic" and items[2].memory_category == "event"
+
+
+def test_parse_chatgpt_export_follows_current_node_branch():
+    sample = [
+        {
+            "title": "Coffee & SF Move",
+            "current_node": "n3",
+            "mapping": {
+                "root": {"id": "root", "parent": None, "children": ["n1"], "message": None},
+                "n1": {
+                    "id": "n1",
+                    "parent": "root",
+                    "children": ["n2", "n_abandoned"],
+                    "message": {"author": {"role": "user"}, "content": {"parts": ["I moved to SF!"]}},
+                },
+                "n_abandoned": {
+                    "id": "n_abandoned",
+                    "parent": "n1",
+                    "children": [],
+                    "message": {"author": {"role": "assistant"}, "content": {"parts": ["Old abandoned branch"]}},
+                },
+                "n2": {
+                    "id": "n2",
+                    "parent": "n1",
+                    "children": ["n3"],
+                    "message": {"author": {"role": "assistant"}, "content": {"parts": ["Congrats on SF!"]}},
+                },
+                "n3": {
+                    "id": "n3",
+                    "parent": "n2",
+                    "children": [],
+                    "message": {"author": {"role": "user"}, "content": {"parts": ["I love pour-over coffee."]}},
+                },
+            },
+        }
+    ]
+    convs = parse_chatgpt_export(sample)
+    assert len(convs) == 1
+    assert convs[0]["title"] == "Coffee & SF Move"
+    assert [m["content"] for m in convs[0]["messages"]] == [
+        "I moved to SF!",
+        "Congrats on SF!",
+        "I love pour-over coffee.",
+    ]
+
+
+async def test_portability_export_and_import_roundtrip_all_formats(db_session, test_user):
+    # Deterministic distinct embeddings by index
+    counter = {"i": 70}
+    memo_vecs: dict[str, list[float]] = {}
+
+    async def fake_batch_embed(texts: list[str]) -> list[list[float]]:
+        out = []
+        for t in texts:
+            if t not in memo_vecs:
+                counter["i"] += 1
+                memo_vecs[t] = make_unit_vector(counter["i"])
+            out.append(memo_vecs[t])
+        return out
+
+    # 1. Import Markdown notes
+    md_report = await import_memories(
+        fmt="markdown",
+        data="# Core Profile\n- Works at Meridian Labs in San Francisco\n## Preferences\n- Loves spicy Sichuan food",
+        user_id=test_user.id,
+        db=db_session,
+        embed_batch_fn=fake_batch_embed,
+    )
+    assert md_report["memories_created"] == 2
+    assert md_report["duplicates_skipped"] == 0
+
+    # Re-importing same Markdown is 100% deduplicated
+    md_repeat = await import_memories(
+        fmt="markdown",
+        data="# Core Profile\n- Works at Meridian Labs in San Francisco\n## Preferences\n- Loves spicy Sichuan food",
+        user_id=test_user.id,
+        db=db_session,
+        embed_batch_fn=fake_batch_embed,
+    )
+    assert md_repeat["memories_created"] == 0
+    assert md_repeat["duplicates_skipped"] == 2
+
+    # 2. Export in all 3 formats (JSON, Markdown, System Prompt)
+    json_bundle = await export_user_memories(test_user.id, db_session, fmt="json")
+    assert json_bundle["version"] == "2.0"
+    assert json_bundle["stats"]["memories"] == 2
+
+    md_export = await export_user_memories(test_user.id, db_session, fmt="markdown")
+    assert "# Coherence Memory Export" in md_export
+    assert "Meridian Labs" in md_export
+
+    sys_prompt = await export_user_memories(test_user.id, db_session, fmt="system_prompt")
+    assert "<user_memory_profile>" in sys_prompt
+    assert "Meridian Labs" in sys_prompt
+
+    # 3. Round-trip Coherence JSON import -> duplicates skipped cleanly
+    json_report = await import_memories(
+        fmt="coherence_json",
+        data=json_bundle,
+        user_id=test_user.id,
+        db=db_session,
+        embed_batch_fn=fake_batch_embed,
+    )
+    assert json_report["memories_created"] == 0
+    assert json_report["duplicates_skipped"] == 2
+
+    # 4. Import ChatGPT conversations.json with mocked LLM provider
+    fake_provider = AsyncMock()
+    fake_provider.parse_structured.return_value = (
+        ReflectionBatchOutput(
+            actions=[
+                ReflectionOutput(
+                    action="create",
+                    reasoning="Durable hobby from ChatGPT history",
+                    memory_content="Reads hard sci-fi novels before bed",
+                    memory_category="preference",
+                    kind="semantic",
+                    tags=["reading", "sci-fi"],
+                    importance_score=7.0,
+                )
+            ]
+        ),
+        None,
+    )
+    chatgpt_sample = [
+        {
+            "title": "Book recs",
+            "current_node": "u1",
+            "mapping": {
+                "u1": {
+                    "id": "u1",
+                    "parent": None,
+                    "children": [],
+                    "message": {"author": {"role": "user"}, "content": {"parts": ["I read hard sci-fi before bed."]}},
+                }
+            },
+        }
+    ]
+    gpt_report = await import_memories(
+        fmt="chatgpt_json",
+        data=chatgpt_sample,
+        user_id=test_user.id,
+        db=db_session,
+        provider=fake_provider,
+        embed_batch_fn=fake_batch_embed,
+    )
+    assert gpt_report["conversations_parsed"] == 1
+    assert gpt_report["memories_created"] == 1
+    assert gpt_report["created_memories"][0]["source"] == "import"
+
+    # 5. Verify REST endpoint static route priority
+    app = FastAPI()
+    app.include_router(portability_router)
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    app.dependency_overrides[get_db] = lambda: db_session
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        exp_res = await client.get("/api/memory/export?format=system_prompt")
+        assert exp_res.status_code == 200
+        assert "<user_memory_profile>" in exp_res.text
+        assert "sci-fi" in exp_res.text
+
 
