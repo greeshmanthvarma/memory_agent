@@ -67,7 +67,7 @@ export default function ChatCard({ className }: { className?: string }) {
                   <Badge variant="secondary" className="text-[11px]">Pipeline</Badge>
                   <Badge variant="outline" className="text-[11px]">Personal</Badge>
                   <span>3 memories</span>
-                  <span className="tabular-nums">First token 210ms</span>
+                  <span className="tabular-nums">Retrieval 292ms</span>
                 </div>
                 <ChevronDown className="size-3.5 shrink-0 rotate-180" />
               </div>
