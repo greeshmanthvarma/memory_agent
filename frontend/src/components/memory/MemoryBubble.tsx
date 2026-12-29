@@ -1,13 +1,15 @@
 import { motion } from "motion/react"
 import { useMemo } from "react"
-import type { Memory } from "@/types"
+import MatchBadge from "@/components/memory/MatchBadge"
+import type { Memory, MemoryMatch } from "@/types"
 
 interface MemoryBubbleProps {
   memory: Memory
+  match?: MemoryMatch
   onClick: () => void
 }
 
-export default function MemoryBubble({ memory, onClick }: MemoryBubbleProps) {
+export default function MemoryBubble({ memory, match, onClick }: MemoryBubbleProps) {
   const { path, duration, rotation } = useMemo(() => {
     const radiusX = 15 + Math.random() * 20
     const radiusY = 15 + Math.random() * 20
@@ -30,7 +32,7 @@ export default function MemoryBubble({ memory, onClick }: MemoryBubbleProps) {
   return (
     <motion.div
       key={memory.id}
-      className="w-32 h-32 flex items-center justify-center cursor-pointer bg-white/10 dark:bg-gray-800/30 backdrop-blur-xl border border-white/30 dark:border-white/10 rounded-full p-3 shadow-md"
+      className="w-32 h-32 flex flex-col gap-1 items-center justify-center cursor-pointer bg-white/10 dark:bg-gray-800/30 backdrop-blur-xl border border-white/30 dark:border-white/10 rounded-full p-3 shadow-md"
       onClick={onClick}
       animate={{ x: path.x, y: path.y, rotate: rotation }}
       transition={{
@@ -41,6 +43,7 @@ export default function MemoryBubble({ memory, onClick }: MemoryBubbleProps) {
       whileHover={{ scale: 1.5, transition: { duration: 0.2, ease: 'easeOut' } }}
     >
       <p className="text-xs font-bold text-center line-clamp-2">{memory.content}</p>
+      {match && <MatchBadge match={match} />}
     </motion.div>
   )
 }

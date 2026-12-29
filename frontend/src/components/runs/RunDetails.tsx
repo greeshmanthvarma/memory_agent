@@ -4,7 +4,8 @@ import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import MemoryCitations from "@/components/runs/MemoryCitations"
 import StepWaterfall from "@/components/runs/StepWaterfall"
-import { formatCost, memoryCount, pluralize, runDetails } from "@/lib/runs"
+import { formatCost, memoryCount, runDetails } from "@/lib/runs"
+import { pluralize } from "@/lib/utils"
 import type { AgentRun } from "@/types"
 
 function Section({ title, children }: { title: string; children: ReactNode }) {

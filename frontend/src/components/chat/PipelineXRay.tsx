@@ -3,7 +3,8 @@ import { ChevronDown, RotateCcw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import RunDetails from "@/components/runs/RunDetails"
-import { formatMs, intentLabel, memoryCount, MODE_LABELS, pluralize } from "@/lib/runs"
+import { formatMs, intentLabel, memoryCount, MODE_LABELS } from "@/lib/runs"
+import { pluralize } from "@/lib/utils"
 import type { AgentRun } from "@/types"
 
 interface PipelineXRayProps {

@@ -66,10 +66,6 @@ export function formatCost(usd: number | null | undefined): string {
   return usd < 0.01 ? `$${usd.toFixed(5)}` : `$${usd.toFixed(3)}`
 }
 
-export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
-  return `${count.toLocaleString()} ${count === 1 ? singular : plural}`
-}
-
 // ---------------------------------------------------------------------------
 // Derived details (identical for live and persisted runs)
 // ---------------------------------------------------------------------------

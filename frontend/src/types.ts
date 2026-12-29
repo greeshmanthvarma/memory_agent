@@ -27,6 +27,23 @@ export interface Memory {
   updated_at: string
 }
 
+/** One result from GET /api/memory/related. */
+export interface MemoryMatch {
+  memory: Memory
+  similarity: number
+  rrf_score?: number
+  composite_score?: number
+  via_graph?: boolean
+  graph_score?: number
+}
+
+export interface ConsolidationReport {
+  events_scanned: number
+  patterns_created: number
+  created_memories: Memory[]
+  skipped_duplicates: number
+}
+
 export interface Conversation {
   id: string
   title: string | null
