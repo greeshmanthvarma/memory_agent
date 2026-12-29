@@ -32,11 +32,11 @@ const RIGHT_BUBBLES: BubbleStub[] = [
 
 function stubToMemory(b: BubbleStub): Memory {
   return {
-    id: 0, content: b.content, summary_long: null, embedding_id: b.id,
-    memory_type: 'implicit', memory_category: null, conversation_id: null,
-    user_id: 0, importance_score: 0, tags: [], superseded_by_id: null,
-    related_memories: null, last_accessed_at: null, last_updated_at: null,
-    created_at: '', updated_at: '',
+    id: b.id, content: b.content, summary_long: null,
+    memory_type: 'implicit', kind: 'semantic', memory_category: null, source: 'chat',
+    conversation_id: null, user_id: '', importance_score: 5, confidence: 1, access_count: 0,
+    tags: [], valid_from: '', valid_to: null, superseded_by_id: null, superseded_at: null,
+    last_accessed_at: null, created_at: '', updated_at: '',
   }
 }
 

@@ -2,14 +2,32 @@ name: Test Backend
 
 on:
   push:
-    branches-ignore:
+    branches:
       - main
+    paths:
+      - 'backend/**'
+  pull_request:
     paths:
       - 'backend/**'
 
 jobs:
   test:
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: coherence_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - uses: actions/checkout@v4
@@ -24,8 +42,10 @@ jobs:
 
       - name: Install dependencies
         working-directory: backend
-        run: uv pip install --system -r requirements.txt pytest
+        run: uv sync --dev
 
-      - name: Run tests
+      - name: Run migrations & tests
         working-directory: backend
-        run: uv run pytest
+        env:
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/coherence_test
+        run: uv run pytest -v

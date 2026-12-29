@@ -1,159 +1,286 @@
-from app.models import MemoryCreate
-from app.services.qdrant_service import add_point, search_points, search_points_raw, get_point_vectors, delete_points
-from app.services.db_service import db_create_memory, db_get_memory_by_embedding_id, db_get_memory_by_content, db_get_memory_by_id, db_update_memory, db_delete_memory
-from app.models import Memory, MemoryUpdate
-from app.db_models import MemoryModel, MemoryType
-from sqlalchemy.ext.asyncio import AsyncSession
+from __future__ import annotations
+
+from datetime import datetime, timezone
 from typing import List, Optional
-def check_similar_memories(content: str, dense_embedding: list[float], user_id: int, collection_name: str, limit: int = 5):
-    try:
-        similar_memories = []
-        raw = search_points_raw(
-            collection_name=collection_name,
-            query=content,
-            dense_query_vector=dense_embedding,
-            limit=limit,
-            user_id=user_id,
-        )
-        for point in (raw.points or []):
-            score = getattr(point, "score", None)
-            payload = getattr(point, "payload", None) or {}
-            if score is None:
-                continue
-            if score > 0.9:
-                existing_content = payload.get("content")
-                if existing_content and existing_content != content:
-                    similar_memories.append({"id": point.id, "content": existing_content, "similarity": score})
-        if len(similar_memories) > 0:
-            return similar_memories
-        else:
-            return []
-    except Exception as e:
-        raise Exception(f"Error checking similar memories: {e}")
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db_models import (
+    MemoryKind,
+    MemoryModel,
+    MemoryMutationQueueModel,
+    MemorySource,
+    MemoryType,
+)
+from app.models import Memory, MemoryCreate, MemoryUpdate
+from app.services.db_service import (
+    db_create_memory,
+    db_delete_memory,
+    db_get_memory_by_content,
+    db_get_memory_by_id,
+    db_mark_mutation_discarded,
+    db_touch_memories_accessed,
+    db_update_memory,
+)
+from app.services.search_service import (
+    SearchFilters,
+    find_similar_memories_cosine,
+    hybrid_search_and_rerank,
+)
+
+DEDUP_COSINE_THRESHOLD = 0.90
+
+
+async def check_similar_memories(
+    content: str,
+    dense_embedding: list[float],
+    user_id: uuid.UUID,
+    db: AsyncSession,
+    threshold: float = DEDUP_COSINE_THRESHOLD,
+    limit: int = 5,
+) -> list[dict]:
+    """Find active memories with dense cosine similarity strictly above `threshold`."""
+    return await find_similar_memories_cosine(
+        content=content,
+        dense_embedding=dense_embedding,
+        user_id=user_id,
+        db=db,
+        threshold=threshold,
+        limit=limit,
+    )
+
 
 def db_memory_to_memory(db_memory: MemoryModel) -> Memory:
     return Memory(
         id=db_memory.id,
         content=db_memory.content,
         summary_long=db_memory.summary_long,
-        embedding_id=db_memory.embedding_id,
-        memory_type=db_memory.memory_type.value,
+        memory_type=db_memory.memory_type.value if isinstance(db_memory.memory_type, MemoryType) else str(db_memory.memory_type),
+        kind=db_memory.kind.value if isinstance(db_memory.kind, MemoryKind) else str(db_memory.kind),
+        memory_category=db_memory.memory_category,
+        source=db_memory.source.value if isinstance(db_memory.source, MemorySource) else str(db_memory.source),
         conversation_id=db_memory.conversation_id,
         user_id=db_memory.user_id,
         importance_score=db_memory.importance_score,
-        tags=db_memory.tags,
-        memory_category=getattr(db_memory, "memory_category", None),
-        related_memories=db_memory.related_memories,
-        superseded_by_id=getattr(db_memory, "superseded_by_id", None),
+        confidence=db_memory.confidence,
+        access_count=db_memory.access_count,
+        tags=list(db_memory.tags or []),
+        valid_from=db_memory.valid_from,
+        valid_to=db_memory.valid_to,
+        superseded_by_id=db_memory.superseded_by_id,
+        superseded_at=db_memory.superseded_at,
         last_accessed_at=db_memory.last_accessed_at,
-        last_updated_at=db_memory.last_updated_at,
         created_at=db_memory.created_at,
         updated_at=db_memory.updated_at,
     )
 
-async def create_memory(memory: MemoryCreate, dense_embedding: list[float], user_id: int, collection_name: str, db: AsyncSession, bypass_similarity_check: bool = False):
-    try:
-        should_deduplicate = not bypass_similarity_check and memory.memory_category != "event"
-        if should_deduplicate:
-            exact_match = await db_get_memory_by_content(memory.content, user_id, db)
-            if exact_match:
-                return {
-                    "memory": db_memory_to_memory(exact_match),
-                    "is_duplicate": True,
-                    "duplicate_type": "exact"
-                }
-            similar_memories = check_similar_memories(memory.content, dense_embedding, user_id=user_id, collection_name=collection_name)
-            if len(similar_memories) > 0:
-                similar_memory = similar_memories[0]
-                db_similar_memory = await db_get_memory_by_embedding_id(similar_memory["id"], user_id, db)
-                return {
-                    "memory": db_memory_to_memory(db_similar_memory),
-                    "is_duplicate": True,
-                    "duplicate_type": "semantic"
-                }
 
-        conversation_id = memory.conversation_id if memory.conversation_id and memory.conversation_id != 0 else None
+def _resolve_kind(memory: MemoryCreate) -> MemoryKind:
+    if memory.kind:
+        return MemoryKind(memory.kind)
+    if memory.memory_category == "event":
+        return MemoryKind.EPISODIC
+    return MemoryKind.SEMANTIC
 
-        metadata = memory.model_dump(exclude={"summary_long"})
-        metadata["user_id"] = user_id
-        metadata["conversation_id"] = conversation_id
-        metadata["is_superseded"] = False 
 
-        memory_point = add_point(collection_name=collection_name, dense_embedding=dense_embedding, metadata=metadata)
+def _resolve_source(memory: MemoryCreate) -> MemorySource:
+    if memory.source:
+        return MemorySource(memory.source)
+    if memory.memory_type == "explicit":
+        return MemorySource.MANUAL
+    return MemorySource.CHAT
 
-        db_memory = await db_create_memory(MemoryModel(
-            content=memory.content,
-            summary_long=memory.summary_long,
-            embedding_id=memory_point.id,
-            memory_type=MemoryType(memory.memory_type),
-            conversation_id=conversation_id,
+
+async def create_memory(
+    memory: MemoryCreate,
+    dense_embedding: list[float],
+    user_id: uuid.UUID,
+    db: AsyncSession,
+    bypass_similarity_check: bool = False,
+    commit: bool = True,
+) -> dict:
+    """
+    Create a memory in Postgres (including pgvector HALFVEC embedding + auto TSVECTOR).
+    Deduplicates facts/preferences via exact match + exact dense cosine similarity (> 0.90).
+    """
+    should_deduplicate = not bypass_similarity_check and memory.memory_category != "event"
+    if should_deduplicate:
+        exact_match = await db_get_memory_by_content(memory.content, user_id, db)
+        if exact_match:
+            return {
+                "memory": db_memory_to_memory(exact_match),
+                "is_duplicate": True,
+                "duplicate_type": "exact",
+            }
+        similar_memories = await check_similar_memories(
+            memory.content,
+            dense_embedding,
             user_id=user_id,
-            importance_score=memory.importance_score,
-            tags=memory.tags,
-        ), db)
-        return {
-            "memory": db_memory_to_memory(db_memory),
-            "is_duplicate": False,
-            "duplicate_type": None
-        }
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Error creating memory: {e}")
+            db=db,
+        )
+        if similar_memories:
+            db_similar = await db_get_memory_by_id(similar_memories[0]["id"], user_id, db)
+            return {
+                "memory": db_memory_to_memory(db_similar),
+                "is_duplicate": True,
+                "duplicate_type": "semantic",
+            }
 
-async def get_memory_by_query(query: str, dense_query_vector: list[float], collection_name: str, user_id: int, db: AsyncSession) -> List[dict]:
+    model = MemoryModel(
+        user_id=user_id,
+        conversation_id=memory.conversation_id,
+        content=memory.content,
+        summary_long=memory.summary_long,
+        embedding=dense_embedding,
+        memory_type=MemoryType(memory.memory_type),
+        kind=_resolve_kind(memory),
+        memory_category=memory.memory_category,
+        source=_resolve_source(memory),
+        tags=list(memory.tags or []),
+        importance_score=memory.importance_score,
+        confidence=memory.confidence,
+        valid_from=memory.valid_from or datetime.now(timezone.utc),
+        valid_to=memory.valid_to,
+    )
+    db_memory = await db_create_memory(model, db, commit=commit)
+    return {
+        "memory": db_memory_to_memory(db_memory),
+        "is_duplicate": False,
+        "duplicate_type": None,
+    }
+
+
+async def get_memory_by_query(
+    query: str,
+    dense_query_vector: list[float],
+    user_id: uuid.UUID,
+    db: AsyncSession,
+    limit: int = 15,
+    top_n: int = 10,
+    filters: SearchFilters | None = None,
+    touch_accessed: bool = True,
+) -> List[dict]:
+    """Run hybrid dense+BM25/FTS SQL RRF search + Jina reranking and return full Memory schemas."""
+    ranked = await hybrid_search_and_rerank(
+        query=query,
+        dense_query_vector=dense_query_vector,
+        user_id=user_id,
+        db=db,
+        limit=limit,
+        top_n=top_n,
+        filters=filters,
+    )
+    if not ranked:
+        return []
+
+    memories = [
+        {
+            "memory": db_memory_to_memory(item["memory"]),
+            "similarity": item["similarity"],
+            "rrf_score": item.get("rrf_score", 0.0),
+        }
+        for item in ranked
+    ]
+
+    if touch_accessed:
+        try:
+            await db_touch_memories_accessed([m["memory"].id for m in memories], user_id, db)
+        except Exception:
+            # Never fail retrieval if touch telemetry fails
+            pass
+
+    return sorted(memories, key=lambda x: x["similarity"], reverse=True)
+
+
+async def update_memory(
+    memory_id: uuid.UUID,
+    memory: MemoryUpdate,
+    dense_embedding: Optional[list[float]],
+    user_id: uuid.UUID,
+    db: AsyncSession,
+    commit: bool = True,
+) -> Memory:
+    """Update a memory atomically in Postgres (including optional new embedding and supersession timestamp)."""
+    updates = memory.model_dump(exclude_unset=True)
+    if "kind" in updates and updates["kind"] is not None:
+        updates["kind"] = MemoryKind(updates["kind"])
+    if "source" in updates and updates["source"] is not None:
+        updates["source"] = MemorySource(updates["source"])
+    if dense_embedding is not None:
+        updates["embedding"] = dense_embedding
+    if "superseded_by_id" in updates:
+        if updates["superseded_by_id"] is not None and "superseded_at" not in updates:
+            updates["superseded_at"] = datetime.now(timezone.utc)
+        elif updates["superseded_by_id"] is None:
+            updates["superseded_at"] = None
+
+    updated = await db_update_memory(memory_id, user_id, db, commit=commit, **updates)
+    return db_memory_to_memory(updated)
+
+
+async def delete_memory(
+    memory_id: uuid.UUID,
+    user_id: uuid.UUID,
+    db: AsyncSession,
+    commit: bool = True,
+) -> MemoryModel:
+    return await db_delete_memory(memory_id, user_id, db, commit=commit)
+
+
+async def discard_mutation_job(
+    job_id: uuid.UUID,
+    user_id: uuid.UUID,
+    db: AsyncSession,
+) -> dict:
+    """
+    Deterministic single-transaction ACID rollback of a completed mutation job using
+    recorded before_memory_ids and after_memory_ids.
+    """
+    result = await db.execute(
+        select(MemoryMutationQueueModel).where(
+            MemoryMutationQueueModel.id == job_id,
+            MemoryMutationQueueModel.user_id == user_id,
+        )
+    )
+    job = result.scalar_one_or_none()
+    if job is None:
+        raise LookupError("Job not found")
+    if job.status == "discarded":
+        return {"message": "Mutation already discarded", "job_id": str(job_id)}
+    if job.status != "done":
+        raise ValueError("Only completed mutation jobs can be discarded")
+
+    before_ids = list(job.before_memory_ids or [])
+    after_ids = list(job.after_memory_ids or [])
+
     try:
-        queried_memories = search_points(collection_name=collection_name, query=query, dense_query_vector=dense_query_vector,limit=15, user_id=user_id)
-        memories = []
-        for memory in queried_memories:
+        # 1. Restore all superseded memories back to active
+        for old_id in before_ids:
             try:
-                db_memory = await db_get_memory_by_embedding_id(memory["id"],user_id,db)
-                memories.append({"memory": db_memory_to_memory(db_memory), "similarity": memory["similarity"]})
+                await db_update_memory(
+                    old_id,
+                    user_id,
+                    db,
+                    commit=False,
+                    superseded_by_id=None,
+                    superseded_at=None,
+                )
             except ValueError:
-                continue
-        
-        return sorted(memories, key=lambda x: x["similarity"], reverse=True)
-    
-    except Exception as e:
-        raise Exception(f"Error getting memories by query: {e}")
+                pass
 
-async def update_memory(memory_id: int, memory: MemoryUpdate, dense_embedding: Optional[list[float]], user_id: int, collection_name: str, db: AsyncSession):
-    try:
-        db_memory = await db_get_memory_by_id(memory_id, user_id, db)
-        updates = memory.model_dump(exclude_unset=True)
-        
-        is_superseded = True if updates.get("superseded_by_id") else False
+        # 2. Delete all newly created memories from this mutation
+        for new_id in after_ids:
+            try:
+                await db_delete_memory(new_id, user_id, db, commit=False)
+            except ValueError:
+                pass
 
-        memory_type = db_memory.memory_type
-        payload = {
-            "user_id": user_id,
-            "conversation_id": updates.get("conversation_id", db_memory.conversation_id),
-            "content": updates.get("content", db_memory.content),
-            "memory_type": memory_type.value,
-            "importance_score": updates.get("importance_score", db_memory.importance_score),
-            "tags": updates.get("tags", db_memory.tags or []),
-            "is_superseded": is_superseded,
-        }
-        current_dense, _ = get_point_vectors(collection_name, db_memory.embedding_id)
-        dense_to_use = dense_embedding if dense_embedding is not None else current_dense
-        add_point(collection_name=collection_name, dense_embedding=dense_to_use, metadata=payload, id=db_memory.embedding_id)
-
-        updates.pop("memory_type", None)
-        db_updates = dict(updates)
-        await db_update_memory(memory_id, user_id, db, **db_updates)
-        updated = await db_get_memory_by_id(memory_id, user_id, db)
-        return db_memory_to_memory(updated)
-    except ValueError:
+        # 3. Mark mutation job discarded in the same transaction
+        await db_mark_mutation_discarded(job_id, db, commit=False)
+        await db.commit()
+        return {"message": "Mutation discarded successfully", "job_id": str(job_id)}
+    except Exception:
+        await db.rollback()
         raise
-    except Exception as e:
-        raise Exception(f"Error updating memory: {e}")
-
-async def delete_memory(memory_id: int, user_id: int, collection_name: str, db: AsyncSession):
-    try:
-        deleted = await db_delete_memory(memory_id, user_id, db)
-        delete_points(collection_name=collection_name, ids=[deleted.embedding_id])
-        return deleted
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Error deleting memory: {e}")

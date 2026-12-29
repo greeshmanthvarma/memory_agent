@@ -1,55 +1,69 @@
-export type MemoryType = "implicit" | "explicit" | "photo" | "calendar"
+export type MemoryType = "implicit" | "explicit"
+export type MemoryKind = "semantic" | "episodic" | "procedural" | "core"
 export type MemoryCategory = "fact" | "preference" | "event"
+export type MemorySource = "chat" | "manual" | "mcp" | "import" | "calendar" | "photo"
 export type MutationAction = "create" | "update" | "merge" | "none"
 
 export interface Memory {
-  id: number
+  id: string
   content: string
   summary_long: string | null
-  embedding_id: string
   memory_type: MemoryType
+  kind: MemoryKind
   memory_category: MemoryCategory | null
-  conversation_id: number | null
-  user_id: number
+  source: MemorySource
+  conversation_id: string | null
+  user_id: string
   importance_score: number
+  confidence: number
+  access_count: number
   tags: string[]
-  superseded_by_id: number | null
-  related_memories: number[] | null
+  valid_from: string
+  valid_to: string | null
+  superseded_by_id: string | null
+  superseded_at: string | null
   last_accessed_at: string | null
-  last_updated_at: string | null
   created_at: string
   updated_at: string
 }
 
 export interface Conversation {
-  id: number
+  id: string
   title: string | null
 }
 
 export interface Message {
-  id: number
+  id: string
   content: string
   role: "user" | "assistant"
-  conversation_id: number
+  conversation_id?: string | null
+  created_at?: string
+  updated_at?: string
 }
 
 export interface User {
-  id: number
+  id: string
   username: string
   email: string
   profile_picture: string | null
 }
 
 export interface MutationQueueItem {
-  created_at: string
-  status: "done" | "failed" | "pending" | "processing"
+  id: string
+  created_at: string | null
+  finished_at?: string | null
+  status: "done" | "failed" | "pending" | "processing" | "discarded"
+  before_memory_ids?: string[]
+  after_memory_ids?: string[]
+  retry_count?: number
   payload: {
     action: MutationAction
-    memory_content: string
-    target_memory_ids: number[]
-    conversation_id?: number | null
+    reasoning?: string
+    memory_content: string | null
+    target_memory_ids: string[]
+    conversation_id?: string | null
     tags?: string[]
-    memory_category?: MemoryCategory
+    memory_category?: MemoryCategory | null
   }
 }
 

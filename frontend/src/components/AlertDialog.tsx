@@ -13,8 +13,8 @@ import { Trash2Icon, Loader2 } from "lucide-react"
 interface AlertDialogDestructiveProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onDelete: (id: number) => void
-  itemId: number
+  onDelete: (id: string) => void
+  itemId: string
   isDeleting: boolean
   itemType: string
 }

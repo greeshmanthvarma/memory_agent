@@ -1,35 +1,43 @@
-from openai import OpenAI
-from dotenv import load_dotenv
-import os
-import logging
-from typing import List, Dict, Literal
-from datetime import datetime, timedelta
-from app.models import Message
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
 import json
+import logging
+import os
+from typing import Dict, List, Literal
+import uuid
+
+from dotenv import load_dotenv
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
+from langchain_openai import ChatOpenAI
+from langgraph.graph import END, START, StateGraph
+from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 import tiktoken
-import asyncio
+
+from app.database import AsyncSessionLocal
 from app.db_models import UserModel
-from app.models import MemoryCreate, MemoryUpdate
-from langchain_openai import ChatOpenAI
-from langchain_core.runnables import RunnableConfig
-from langgraph.graph import StateGraph, START, END
-from app.state_models import GraphState, QueryAnalysisOutput, ReflectionOutput, ReflectionInput
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
-from app.services.embedding_service import embed_text
-from app.services.memory_service import get_memory_by_query, create_memory, update_memory
+from app.models import MemoryCreate, MemoryUpdate, Message
 from app.services.db_service import (
-    db_enqueue_memory_mutation,
     db_claim_next_mutation_job,
+    db_enqueue_memory_mutation,
+    db_get_memory_by_id,
     db_mark_mutation_done,
     db_mark_mutation_failed,
-    db_get_memory_by_id,
+    db_reap_stale_mutation_jobs,
 )
-from app.database import AsyncSessionLocal
+from app.services.embedding_service import embed_text
+from app.services.memory_service import create_memory, get_memory_by_query, update_memory
+from app.state_models import GraphState, QueryAnalysisOutput, ReflectionInput, ReflectionOutput
+from app.utils.ids import parse_uuid
+
 load_dotenv()
 
+logger = logging.getLogger(__name__)
+
 MUTATION_WORKER_POLL_SECONDS = 2.0
-# Auto-stop worker after this much idle queue time.
 MUTATION_WORKER_IDLE_EXIT_SECONDS = 120.0
 _mutation_worker_task: asyncio.Task | None = None
 _mutation_worker_lock = asyncio.Lock()
@@ -39,10 +47,8 @@ async def ensure_mutation_worker_running() -> None:
     """Start mutation worker lazily, only when needed."""
     global _mutation_worker_task
     async with _mutation_worker_lock:
-        # A worker is already active; do not create duplicates.
         if _mutation_worker_task and not _mutation_worker_task.done():
             return
-        # Loop starts here (or restarts after prior idle exit).
         _mutation_worker_task = asyncio.create_task(run_mutation_worker())
         print("[mutation worker] Spawned on demand", flush=True)
 
@@ -69,65 +75,89 @@ async def stop_mutation_worker() -> None:
     except Exception as e:
         print(f"[mutation worker] stop failed: {e}", flush=True)
 
+
 async def enqueue_memory_action(
-    db: AsyncSession, reflection_output: ReflectionOutput, user_id: int, collection_name: str
+    db: AsyncSession,
+    reflection_output: ReflectionOutput,
+    user_id: uuid.UUID,
+    trigger_run_id: uuid.UUID | None = None,
 ) -> None:
-    """
-    Enqueue a mutation in Postgres. Processed by run_mutation_worker().
-    Returns immediately after insert.
-    """
+    """Enqueue a mutation in Postgres. Processed asynchronously by run_mutation_worker()."""
     if reflection_output.action == "none" or not reflection_output.memory_content:
-        print(f"[reflection] enqueue skipped (no-op) action={reflection_output.action} user_id={user_id} collection={collection_name}", flush=True)
+        print(
+            f"[reflection] enqueue skipped (no-op) action={reflection_output.action} user_id={user_id}",
+            flush=True,
+        )
         return
     payload = reflection_output.model_dump()
-    job_id = await db_enqueue_memory_mutation(user_id, collection_name, payload, db)
-    print(f"[reflection] Enqueued mutation job_id={job_id} user_id={user_id} collection={collection_name} action={reflection_output.action}", flush=True)
+    job_id = await db_enqueue_memory_mutation(user_id, payload, db, trigger_run_id=trigger_run_id)
+    print(
+        f"[reflection] Enqueued mutation job_id={job_id} user_id={user_id} action={reflection_output.action}",
+        flush=True,
+    )
     await ensure_mutation_worker_running()
 
 
 async def run_mutation_worker() -> None:
     """
     Worker that claims and processes rows from memory_mutation_queue.
-    It exits after being idle for MUTATION_WORKER_IDLE_EXIT_SECONDS.
+    Exits after being idle for MUTATION_WORKER_IDLE_EXIT_SECONDS.
     """
     print("[mutation worker] Starting loop", flush=True)
+    try:
+        async with AsyncSessionLocal() as session:
+            await db_reap_stale_mutation_jobs(session)
+    except Exception as e:
+        logger.warning("Failed to reap stale mutation jobs on worker start: %s", e)
+
     idle_elapsed = 0.0
     while True:
         try:
             async with AsyncSessionLocal() as session:
                 job = await db_claim_next_mutation_job(session)
             if job is None:
-                # Empty queue: keep short polling while within idle window.
                 idle_elapsed += MUTATION_WORKER_POLL_SECONDS
                 if idle_elapsed >= MUTATION_WORKER_IDLE_EXIT_SECONDS:
-                    # No work for long enough, so exit completely.
-                    # Next enqueue will call ensure_mutation_worker_running().
                     print("[mutation worker] Idle timeout reached, stopping", flush=True)
                     break
                 await asyncio.sleep(MUTATION_WORKER_POLL_SECONDS)
                 continue
-            # Work found: reset idle timer and continue processing.
+
             idle_elapsed = 0.0
             try:
-                print(f"[mutation worker] Claimed job_id={job.id} user_id={job.user_id} collection={job.collection_name} status={job.status}", flush=True)
+                print(
+                    f"[mutation worker] Claimed job_id={job.id} user_id={job.user_id} status={job.status}",
+                    flush=True,
+                )
                 output = ReflectionOutput.model_validate(job.payload)
+                conv_uuid = parse_uuid(output.conversation_id) if output.conversation_id else None
                 async with AsyncSessionLocal() as session:
                     try:
-                        print(f"[mutation worker] Applying action job_id={job.id} user_id={job.user_id} collection={job.collection_name} action={output.action}", flush=True)
-                        await apply_memory_action(
+                        print(
+                            f"[mutation worker] Applying action job_id={job.id} user_id={job.user_id} action={output.action}",
+                            flush=True,
+                        )
+                        before_ids, after_ids = await apply_memory_action(
                             output,
                             session,
                             job.user_id,
-                            job.collection_name,
-                            getattr(output, "conversation_id", None),
+                            conv_uuid,
                         )
                         await session.commit()
-                        print(f"[mutation worker] Done job_id={job.id} user_id={job.user_id} collection={job.collection_name}", flush=True)
+                        print(
+                            f"[mutation worker] Done job_id={job.id} user_id={job.user_id} before={len(before_ids)} after={len(after_ids)}",
+                            flush=True,
+                        )
                     except Exception:
                         await session.rollback()
                         raise
                 async with AsyncSessionLocal() as session:
-                    await db_mark_mutation_done(job.id, session)
+                    await db_mark_mutation_done(
+                        job.id,
+                        session,
+                        before_memory_ids=before_ids,
+                        after_memory_ids=after_ids,
+                    )
             except Exception as e:
                 print(f"[mutation worker] FAILED job_id={job.id} user_id={job.user_id} error={e}", flush=True)
                 try:
@@ -142,11 +172,9 @@ async def run_mutation_worker() -> None:
             await asyncio.sleep(MUTATION_WORKER_POLL_SECONDS)
     print("[mutation worker] Loop exited", flush=True)
 
-logger = logging.getLogger(__name__)
-
 
 def _log_state(node_name: str, state: GraphState, config: RunnableConfig | None = None) -> None:
-    """Log a compact, safe summary of graph state at node entry (no full message/retrieval content)."""
+    """Log a compact, safe summary of graph state at node entry."""
     try:
         msg_count = len(state.get("messages") or [])
         user_msg = (state.get("user_message") or "")[:200]
@@ -163,14 +191,12 @@ def _log_state(node_name: str, state: GraphState, config: RunnableConfig | None 
             "retry_feedback": (state.get("retry_feedback") or "")[:200] if state.get("retry_feedback") else None,
             "retrieval_results_count": len(state.get("retrieval_results") or []),
         }
-        if (state.get("retrieval_results") or []):
-            sims = [r.get("similarity") for r in (state.get("retrieval_results") or [])[:3]]
-            summary["top_similarities"] = sims
+        if state.get("retrieval_results"):
+            summary["top_similarities"] = [r.get("similarity") for r in (state.get("retrieval_results") or [])[:3]]
         if config and isinstance(config.get("configurable"), dict):
             c = config["configurable"]
             summary["thread_id"] = c.get("thread_id")
-            summary["user_id"] = c.get("user_id")
-            summary["collection_name"] = c.get("collection_name")
+            summary["user_id"] = str(c.get("user_id")) if c.get("user_id") else None
         print(f"[graph state at {node_name}] {json.dumps(summary, default=str)}", flush=True)
     except Exception as e:
         print(f"[graph state] failed to log state at {node_name}: {e}", flush=True)
@@ -178,12 +204,16 @@ def _log_state(node_name: str, state: GraphState, config: RunnableConfig | None 
 
 LLM_MODEL = "gpt-6-luna"
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+async_openai_client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 chat_model = ChatOpenAI(model=LLM_MODEL, reasoning_effort="low")
 query_analysis_model = ChatOpenAI(model=LLM_MODEL, reasoning_effort="low", use_responses_api=True)
 contradiction_detection_model = ChatOpenAI(model=LLM_MODEL, reasoning_effort="low", use_responses_api=True)
 reflection_model = ChatOpenAI(model=LLM_MODEL, reasoning_effort="low", use_responses_api=True)
 consolidation_model = ChatOpenAI(model=LLM_MODEL, reasoning_effort="low", use_responses_api=True)
+
+
+async def close_llm_client() -> None:
+    await async_openai_client.close()
 
 
 QUERY_ANALYSIS_SYSTEM_PROMPT = """
@@ -272,6 +302,7 @@ Tone:
 - Simply incorporate memory information seamlessly as a good friend would
 - Never say you couldn't find memories or that you searched for something
 """
+
 REFLECTION_SYSTEM_PROMPT = """
 You are the memory management component of a personal AI assistant.
 Your job is to analyze a conversation turn and decide whether any memory action is needed.
@@ -299,12 +330,12 @@ Decide on ONE of the following actions:
 - New information refines, corrects, or extends that memory
 - The existing memory is still partially valid but needs modification
 - Always prefer update over create if a relevant memory already exists
-- Use target_memory_ids with exactly ONE id
+- Use target_memory_ids with exactly ONE id (exact UUID string from the retrieved memories)
 
 **merge**: Merge two or more existing memories into one.
 - Multiple existing memories cover the same topic redundantly
 - A single consolidated memory would be more useful than several fragmented ones
-- Use target_memory_ids with TWO or more ids
+- Use target_memory_ids with TWO or more ids (exact UUID strings from the retrieved memories)
 - Set memory_content to the fully synthesized merged text capturing all meaningful information from the individual memories
 
 ## What is worth remembering
@@ -337,7 +368,7 @@ Fields:
 - action: the chosen action
 - reasoning: brief explanation of why this action was chosen
 - memory_content: full memory text written in neutral third person. null if action is none
-- target_memory_ids: for update exactly one id, for merge two or more ids, empty list for none or create
+- target_memory_ids: for update exactly one UUID string, for merge two or more UUID strings, empty list for none or create
 - memory_category: fact, preference, or event. null if action is none
 - tags: relevant tags for the memory, empty list if action is none
 
@@ -352,6 +383,7 @@ Fields:
 
 Return only the JSON object. No preamble, no explanation, no markdown.
 """
+
 REFLECTION_USER_TEMPLATE = """
 User message: {user_message}
 
@@ -363,8 +395,8 @@ Existing retrieved memories:
 Decide what memory action to take based on this conversation turn.
 """
 
+
 def _build_summary_prompt(messages: str) -> str:
-    """Build the prompt for summarizing a conversation"""
     return f"""
         You are an assistant responsible for creating long-term memories from conversations.
 
@@ -384,36 +416,13 @@ def _build_summary_prompt(messages: str) -> str:
           * "fact": Stable factual information (e.g., "User is vegetarian", "User lives in San Francisco")
           * "preference": User preferences or opinions (e.g., "User prefers Italian cuisine", "User likes hiking")
           * "event": One-time or recurring events (e.g., "User did a pull workout today", "User visited Japan")
-          
+
           Facts and preferences should be deduplicated (merged if similar). Events should NOT be deduplicated (each occurrence creates a new memory).
-        
 
         2. Only create a summary if the information can add value to the user's memory space and be used as context for future conversations.
-        
+
         CRITICAL: When in doubt, return null. It is better to skip a summary than to create a low-value memory.
-        
-        You MUST return null if:
-        - The conversation doesn't reveal something specific about the USER
-        - The information is temporary, vague, or unlikely to be useful later
-        - You're uncertain whether the memory would add value
-        
-        CRITICAL: Do NOT create summaries for:
-        - Temporary questions or one-off requests
-        - Greetings, pleasantries, or casual conversation without substance
-        - Information that's too vague or generic
-        - Details that are unlikely to be relevant later
-        - Questions that don't reveal anything about the USER
-        
-        What counts as "meaningful" memory (examples, not exhaustive):
-        - Factual information ABOUT THE USER: preferences, decisions, important events, personal details
-        - Reusable context: information that would help personalize future conversations WITH THE USER
-        - Stable information: facts about the user that won't change quickly
-        
-        Rule of thumb: If the conversation doesn't reveal something specific about the USER that would be useful in future conversations, return null. When uncertain, err on the side of returning null.
-        
-        Use your judgment to determine if information is meaningful based on these guidelines, not just these specific examples.
-        
-        
+
         3. The summaries must:
         - Capture factual information, preferences, decisions, or important events
         - Avoid conversational fluff or temporary details
@@ -421,42 +430,6 @@ def _build_summary_prompt(messages: str) -> str:
         - NOT mention "user", "assistant", or dialogue structure
 
         4. Do NOT invent information.
-        5. Do NOT include opinions unless explicitly stated in the conversation.
-        6. Only create a summary if you're confident the information is accurate and useful.
-        
-        Examples:
-        
-        Good summary (preference):
-        {{
-            "summary_short": "User prefers vegetarian restaurants and lives in San Francisco",
-            "summary_long": "The user is vegetarian and enjoys exploring plant-based dining options in San Francisco. They mentioned living in the city and being interested in trying new vegetarian restaurants.",
-            "tags": ["dietary_preferences", "location", "food"],
-            "memory_category": "preference"
-        }}
-        
-        Good summary (event):
-        {{
-            "summary_short": "User completed a pull workout today",
-            "summary_long": "The user did a pull workout today, focusing on back and bicep exercises.",
-            "tags": ["fitness", "workout"],
-            "memory_category": "event"
-        }}
-        
-        Bad summary (too temporary):
-        {{
-            "summary_short": null,
-            "summary_long": null,
-            "tags": [],
-            "memory_category": null
-        }}
-        
-        Bad summary (no factual value):
-        {{
-            "summary_short": null,
-            "summary_long": null,
-            "tags": [],
-            "memory_category": null
-        }}
 
         Return format (JSON only, no markdown, no extra text):
         {{
@@ -465,7 +438,7 @@ def _build_summary_prompt(messages: str) -> str:
         "tags": ["..."],
         "memory_category": "fact" | "preference" | "event"
         }}
-        
+
         If no meaningful memory can be formed, return:
         {{
         "summary_short": null,
@@ -475,65 +448,57 @@ def _build_summary_prompt(messages: str) -> str:
         }}
         """
 
-def summarize_conversation(messages: List[Message]) -> dict:
+
+async def summarize_conversation(messages: List[Message]) -> dict:
     try:
-
-        formatted_messages = "\n".join([f"role:{message.role}, content:{message.content}" for message in messages])
+        formatted_messages = "\n".join(
+            [f"role:{message.role}, content:{message.content}" for message in messages]
+        )
         prompt = _build_summary_prompt(formatted_messages)
-
-
-        response = client.responses.create(
+        response = await async_openai_client.responses.create(
             model=LLM_MODEL,
             reasoning={"effort": "low"},
-            input=[
-                {
-                "role":"developer",
-                "content":prompt
-                }
-            ]
+            input=[{"role": "developer", "content": prompt}],
         )
         try:
             return json.loads(response.output_text)
         except json.JSONDecodeError as e:
-            raise Exception(f"Error parsing JSON response: {e}")
+            raise Exception(f"Error parsing JSON response: {e}") from e
     except Exception as e:
-        raise Exception(f"Error summarizing conversation: {e}")
+        raise Exception(f"Error summarizing conversation: {e}") from e
 
-def get_title(first_message: str) -> str:
+
+async def get_title(first_message: str) -> str:
     try:
-        response = client.responses.create(
+        response = await async_openai_client.responses.create(
             model=LLM_MODEL,
             reasoning={"effort": "low"},
             input=[
                 {
-                    "role" : "developer",
-                    "content": f"Generate a concise 4-6 word title for a conversation starting with: {first_message}. Return only the title, no punctuation."
+                    "role": "developer",
+                    "content": f"Generate a concise 4-6 word title for a conversation starting with: {first_message}. Return only the title, no punctuation.",
                 }
-            ]
+            ],
         )
-        return response.output_text
+        return response.output_text.strip()
     except Exception as e:
-        raise Exception(f"Error generating title: {e}")
+        raise Exception(f"Error generating title: {e}") from e
+
 
 def _build_query_analysis_prompt(state: GraphState) -> str:
     retry_count = state.get("retry_count", 0)
-    
     if retry_count > 0:
         retry_context = RETRY_CONTEXT_TEMPLATE.format(
             retry_count=retry_count,
             previous_query=state.get("retrieval_query", ""),
-            retry_feedback=state.get("retry_feedback", "")
+            retry_feedback=state.get("retry_feedback", ""),
         )
     else:
         retry_context = NO_RETRY_CONTEXT
-    
-    return QUERY_ANALYSIS_SYSTEM_PROMPT.format(
-        retry_context=retry_context
-    )
+    return QUERY_ANALYSIS_SYSTEM_PROMPT.format(retry_context=retry_context)
 
 
 def _normalize_query_for_comparison(q: str) -> str:
-    """Normalize so we can detect duplicate retrieval queries on retry."""
     if not q:
         return ""
     return " ".join(str(q).lower().split())
@@ -546,12 +511,13 @@ async def query_analysis(state: GraphState) -> dict:
         response = await query_analysis_model.with_structured_output(
             QueryAnalysisOutput,
             method="function_calling",
-        ).ainvoke([
-            SystemMessage(content=prompt),
-            HumanMessage(content=state["user_message"])
-        ])
+        ).ainvoke(
+            [
+                SystemMessage(content=prompt),
+                HumanMessage(content=state["user_message"]),
+            ]
+        )
         out = response.model_dump()
-        # If we're on retry and the model returned the same query, force a different one (use user message)
         retry_count = state.get("retry_count", 0)
         if retry_count >= 1 and out.get("retrieval_query"):
             prev = _normalize_query_for_comparison(state.get("retrieval_query") or "")
@@ -564,8 +530,10 @@ async def query_analysis(state: GraphState) -> dict:
         return {
             "intent": "ambiguous",
             "retrieval_query": state["user_message"],
-            "filters": {}
+            "filters": {},
         }
+
+
 def should_retrieve(state: GraphState) -> Literal["retrieve", "respond"]:
     intent = state.get("intent")
     retrieval_query = state.get("retrieval_query")
@@ -580,12 +548,11 @@ def should_retrieve(state: GraphState) -> Literal["retrieve", "respond"]:
 
 
 def _relative_time_str(created_at) -> str:
-    """Format created_at as human-readable relative time for the LLM."""
     if created_at is None:
         return "unknown"
     if not isinstance(created_at, datetime):
         return str(created_at) if created_at else "unknown"
-    now = datetime.now(created_at.tzinfo) if created_at.tzinfo else datetime.now()
+    now = datetime.now(timezone.utc) if created_at.tzinfo else datetime.now()
     delta = now - created_at
     if delta < timedelta(minutes=1):
         return "just now"
@@ -605,13 +572,14 @@ def _relative_time_str(created_at) -> str:
 
 
 def _format_retrieval_results_for_prompt(results: List[dict], max_items: int = 5) -> str:
-    """Format retrieval results with temporal info for injection into the response prompt."""
     if not results:
         return ""
+
     def _field(obj, key, default=None):
         if isinstance(obj, dict):
             return obj.get(key, default)
         return getattr(obj, key, default)
+
     lines = []
     for item in results[:max_items]:
         memory = item.get("memory")
@@ -633,54 +601,53 @@ def _format_retrieval_results_for_prompt(results: List[dict], max_items: int = 5
     return "\n\n".join(lines)
 
 
+async def _run_single_retrieval(query_text: str, user_id: uuid.UUID) -> list[dict]:
+    dense = await embed_text(query_text)
+    async with AsyncSessionLocal() as db:
+        return await get_memory_by_query(
+            query=query_text,
+            dense_query_vector=dense,
+            user_id=user_id,
+            db=db,
+        )
+
 
 async def retrieve_memories(state: GraphState, config: RunnableConfig) -> dict:
     """
-    Retrieve memories: search with the analysis retrieval_query and, when different,
-    also with the raw user_message; merge and dedupe by memory id (keep max similarity).
+    Retrieve memories via Postgres hybrid search (pgvector + BM25/FTS RRF + Jina rerank).
+    When retrieval_query differs from raw user_message, runs both concurrently via asyncio.gather
+    and merges by memory ID (keeping max similarity).
     """
     _log_state("retrieve_memories", state, config)
     try:
         retrieval_query = (state.get("retrieval_query") or "").strip()
         user_message = (state.get("user_message") or "").strip()
-        user_id = config["configurable"]["user_id"]
-        collection_name = config["configurable"]["collection_name"]
+        user_id = parse_uuid(config["configurable"]["user_id"])
 
-        # Use retrieval_query if set, else fall back to user message
         primary_query = retrieval_query or user_message
         if not primary_query:
             return {"retrieval_results": []}
 
-        async with AsyncSessionLocal() as db:
-            primary_dense = embed_text(primary_query)
-            results = await get_memory_by_query(
-                primary_query, primary_dense,
-                collection_name, user_id, db
+        if user_message and user_message != primary_query:
+            primary_results, user_results = await asyncio.gather(
+                _run_single_retrieval(primary_query, user_id),
+                _run_single_retrieval(user_message, user_id),
             )
+            seen = {r["memory"].id: r for r in primary_results}
+            for r in user_results:
+                mid = r["memory"].id
+                if mid not in seen or r["similarity"] > seen[mid]["similarity"]:
+                    seen[mid] = r
+            results = sorted(seen.values(), key=lambda x: x["similarity"], reverse=True)
+        else:
+            results = await _run_single_retrieval(primary_query, user_id)
 
-            # If we have a distinct user message, also search with it and merge (better recall)
-            if user_message and user_message != primary_query:
-                user_dense = embed_text(user_message)
-                user_results = await get_memory_by_query(
-                    user_message, user_dense,
-                    collection_name, user_id, db
-                )
-                # Merge by memory id, keep max similarity
-                seen = {r["memory"].id: r for r in results}
-                for r in user_results:
-                    mid = r["memory"].id
-                    if mid not in seen or (r["similarity"] > seen[mid]["similarity"]):
-                        seen[mid] = r
-                results = sorted(seen.values(), key=lambda x: x["similarity"], reverse=True)
-
-        if len(results) == 0:
-            return {"retrieval_results": []}
         for i, r in enumerate(results):
             mem = r.get("memory")
             content = getattr(mem, "content", "") if mem else ""
             preview = (content[:80] + "…") if len(content) > 80 else content
             mid = getattr(mem, "id", "?") if mem else "?"
-            sim = r.get("similarity")
+            sim = r.get("similarity", 0.0)
             print(f"[retrieve_memories] #{i+1} id={mid} similarity={sim:.4f} content={preview!r}", flush=True)
         return {"retrieval_results": results}
     except Exception as e:
@@ -712,14 +679,14 @@ def retrieval_evaluation(state: GraphState) -> dict:
 
     return {"retry_count": current_retry, "retry_feedback": None}
 
+
 def decide_retry(state: GraphState) -> Literal["retry", "respond"]:
     if (state.get("retry_count") or 0) >= 2:
         return "respond"
-    
     if state.get("retry_feedback") is not None:
         return "retry"
-    
     return "respond"
+
 
 def _build_chat_prompt(memory_context: str) -> str:
     return RESPONSE_SYSTEM_PROMPT.format(memory_context=memory_context)
@@ -729,18 +696,17 @@ async def respond(state: GraphState) -> dict:
     _log_state("respond", state)
     try:
         results = state.get("retrieval_results", [])
-        memory_context = _format_retrieval_results_for_prompt(results) if results else _format_retrieval_results_for_prompt([])
+        memory_context = _format_retrieval_results_for_prompt(results)
         prompt = _build_chat_prompt(memory_context)
         messages = [SystemMessage(content=prompt)] + state.get("messages", [])
         response = await chat_model.ainvoke(messages)
-        return {"messages" : [response]}
+        return {"messages": [response]}
     except Exception as e:
-        raise Exception(f"Error responding: {e}")
+        raise Exception(f"Error responding: {e}") from e
 
 
-async def reflection(input: ReflectionInput):
+async def reflection(input: ReflectionInput) -> None:
     try:
-
         prompt = REFLECTION_SYSTEM_PROMPT
         memory_context = _format_retrieval_results_for_prompt(input.retrieval_results)
         user_message = REFLECTION_USER_TEMPLATE.format(
@@ -748,115 +714,109 @@ async def reflection(input: ReflectionInput):
             assistant_response=input.assistant_response,
             memory_context=memory_context,
         )
-        messages = [SystemMessage(content=prompt)] + [HumanMessage(content=user_message)]
+        messages = [SystemMessage(content=prompt), HumanMessage(content=user_message)]
         response = await reflection_model.with_structured_output(
             ReflectionOutput, method="function_calling"
         ).ainvoke(messages)
-        response.conversation_id = input.conversation_id
+        response.conversation_id = str(input.conversation_id)
         async with AsyncSessionLocal() as session:
-            await enqueue_memory_action(session, response, input.user_id, input.collection_name)
+            await enqueue_memory_action(session, response, input.user_id)
     except Exception as e:
         print(f"[reflection] Reflection/mutation failed: {e}", flush=True)
         raise Exception(f"Error reflecting: {e}") from e
 
 
-
 async def apply_memory_action(
-    reflection: ReflectionOutput, db: AsyncSession, user_id: int, collection_name: str, conversation_id: int | None = None
-) -> None:
+    reflection: ReflectionOutput,
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    conversation_id: uuid.UUID | None = None,
+) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+    """
+    Apply a reflection mutation within the caller's AsyncSession transaction (no intermediate commits).
+    Returns (before_memory_ids, after_memory_ids) for deterministic audit/rollback.
+    """
     if reflection.action == "none" or not reflection.memory_content:
+        return [], []
+
+    raw_ids = reflection.target_memory_ids or []
+    valid_ids: list[uuid.UUID] = []
+    for raw in raw_ids:
+        raw_str = str(raw).strip()
+        if not raw_str:
+            continue
+        try:
+            target_uuid = parse_uuid(raw_str)
+            await db_get_memory_by_id(target_uuid, user_id, db)
+            valid_ids.append(target_uuid)
+        except ValueError:
+            print(
+                f"[reflection] Skipping invalid target id={raw_str} (not found for user_id={user_id})",
+                flush=True,
+            )
+
+    if reflection.action == "update" and len(valid_ids) != 1:
         print(
-            f"[reflection] apply_memory_action skipped (no-op) action={reflection.action} "
-            f"user_id={user_id} collection={collection_name}",
+            f"[reflection] update skipped – expected 1 valid target id, got {len(valid_ids)}",
             flush=True,
         )
-        return
-    try:
+        return [], []
+    if reflection.action == "merge" and len(valid_ids) < 2:
         print(
-            f"[reflection] apply_memory_action start action={reflection.action} "
-            f"user_id={user_id} collection={collection_name} target_ids={reflection.target_memory_ids}",
+            f"[reflection] merge skipped – expected >=2 valid target ids, got {len(valid_ids)}",
             flush=True,
         )
+        return [], []
 
-        raw_ids = reflection.target_memory_ids or []
-        requested_ids = [int(t) for t in raw_ids if str(t).strip()]
-        valid_ids: list[int] = []
+    dense_embedding = await embed_text(reflection.memory_content)
+    memory_create = MemoryCreate(
+        content=reflection.memory_content,
+        memory_type="implicit",
+        memory_category=reflection.memory_category,
+        source="chat",
+        tags=reflection.tags or [],
+        conversation_id=conversation_id,
+    )
+    bypass_dedup = reflection.action in ("update", "merge")
+    result = await create_memory(
+        memory_create,
+        dense_embedding,
+        user_id,
+        db,
+        bypass_similarity_check=bypass_dedup,
+        commit=False,
+    )
+    if result["is_duplicate"]:
+        return [], []
 
-        for target_id in requested_ids:
-            try:
-                await db_get_memory_by_id(target_id, user_id, db)
-                valid_ids.append(target_id)
-            except ValueError:
-                print(
-                    f"[reflection] Skipping invalid target id={target_id} "
-                    f"(not found for user_id={user_id})",
-                    flush=True,
-                )
+    new_memory_id: uuid.UUID = result["memory"].id
+    before_ids: list[uuid.UUID] = []
+    after_ids: list[uuid.UUID] = [new_memory_id]
 
-        if reflection.action == "update":
-            if len(valid_ids) != 1:
-                print(
-                    f"[reflection] update skipped – expected exactly 1 valid target id, "
-                    f"got {len(valid_ids)} (requested={requested_ids}, valid={valid_ids})",
-                    flush=True,
-                )
-                return
-        elif reflection.action == "merge":
-            if len(valid_ids) < 2:
-                print(
-                    f"[reflection] merge skipped – expected >=2 valid target ids, "
-                    f"got {len(valid_ids)} (requested={requested_ids}, valid={valid_ids})",
-                    flush=True,
-                )
-                return
-
-        dense_embedding = embed_text(reflection.memory_content)
-        memory_create = MemoryCreate(
-            content=reflection.memory_content,
-            memory_type="implicit",
-            memory_category=reflection.memory_category,
-            tags=reflection.tags or [],
-            conversation_id=conversation_id,
-        )
-        bypass_dedup = reflection.action in ("update", "merge")
-        result = await create_memory(
-            memory_create,
-            dense_embedding,
+    if reflection.action == "update":
+        old_id = valid_ids[0]
+        await update_memory(
+            old_id,
+            MemoryUpdate(superseded_by_id=new_memory_id),
+            None,
             user_id,
-            collection_name,
             db,
-            bypass_dedup,
+            commit=False,
         )
-        new_memory_id = result["memory"].id
-        print(
-            f"[reflection] Created implicit memory id={new_memory_id} action={reflection.action} "
-            f"user_id={user_id} collection={collection_name}",
-            flush=True,
-        )
-
-        if reflection.action == "update":
-            old_id = valid_ids[0]
+        before_ids = [old_id]
+    elif reflection.action == "merge":
+        for target_id in valid_ids:
             await update_memory(
-                old_id,
+                target_id,
                 MemoryUpdate(superseded_by_id=new_memory_id),
                 None,
                 user_id,
-                collection_name,
                 db,
+                commit=False,
             )
-        elif reflection.action == "merge":
-            for target_id in valid_ids:
-                await update_memory(
-                    target_id,
-                    MemoryUpdate(superseded_by_id=new_memory_id),
-                    None,
-                    user_id,
-                    collection_name,
-                    db,
-                )
-    except Exception as e:
-        print(f"[reflection] apply_memory_action failed: {e}", flush=True)
-        raise Exception(f"Error applying memory action: {e}") from e
+        before_ids = list(valid_ids)
+
+    return before_ids, after_ids
 
 
 def build_graph():
@@ -867,33 +827,23 @@ def build_graph():
     graph.add_node("retrieval_evaluation", retrieval_evaluation)
     graph.add_node("respond", respond)
 
-
     graph.add_edge(START, "query_analysis")
-
     graph.add_conditional_edges(
         "query_analysis",
         should_retrieve,
-        {
-            "retrieve": "retrieve_memories",
-            "respond": "respond",
-        },
+        {"retrieve": "retrieve_memories", "respond": "respond"},
     )
-
     graph.add_edge("retrieve_memories", "retrieval_evaluation")
-
     graph.add_conditional_edges(
         "retrieval_evaluation",
         decide_retry,
-        {
-            "retry": "query_analysis",
-            "respond": "respond",
-        },
+        {"retry": "query_analysis", "respond": "respond"},
     )
-
     graph.add_edge("respond", END)
     return graph
-    
-async def chat(user: UserModel, user_message: str, thread_id: str, graph, state_capture: dict = None):
+
+
+async def chat(user: UserModel, user_message: str, thread_id: str, graph, state_capture: dict | None = None):
     initial_state: GraphState = {
         "messages": [HumanMessage(content=user_message)],
         "user_message": user_message,
@@ -903,12 +853,11 @@ async def chat(user: UserModel, user_message: str, thread_id: str, graph, state_
     config: RunnableConfig = {
         "configurable": {
             "thread_id": thread_id,
-            "user_id": user.id,
-            "collection_name": user.collection_name,
+            "user_id": str(user.id),
         }
     }
 
-    async for mode,chunk in graph.astream(
+    async for mode, chunk in graph.astream(
         initial_state,
         config=config,
         stream_mode=["messages", "updates"],
@@ -924,35 +873,25 @@ async def chat(user: UserModel, user_message: str, thread_id: str, graph, state_
         elif mode == "updates":
             if "retrieve_memories" in chunk and state_capture is not None:
                 state_capture["retrieval_results"] = chunk["retrieve_memories"].get("retrieval_results", [])
-                
 
 
 def _format_messages(messages: List[Message]) -> List[Dict]:
-    """Format a list of messages into a list of dictionaries"""
-    formatted_messages = []
-    for message in messages:
-        formatted_messages.append({
-            "role": message.role,
-            "content": message.content
-        })
-    return formatted_messages
+    return [{"role": message.role, "content": message.content} for message in messages]
+
 
 def count_conversation_tokens(messages: List[Message]) -> int:
-    """Count the number of tokens in a conversation"""
     encoding = tiktoken.get_encoding("cl100k_base")
     formatted_messages = _format_messages(messages)
-    json_string = json.dumps(formatted_messages)
-    tokens = encoding.encode(json_string)
-    return len(tokens)
+    return len(encoding.encode(json.dumps(formatted_messages)))
 
-def compact_conversation(messages: List[Message]) -> List[Dict]:
+
+async def compact_conversation(messages: List[Message]) -> List[Dict]:
     try:
         formatted_messages = _format_messages(messages)
-        compacted_response = client.responses.compact(
+        compacted_response = await async_openai_client.responses.compact(
             model=LLM_MODEL,
-            input=formatted_messages
+            input=formatted_messages,
         )
         return compacted_response.output
     except Exception as e:
-        raise Exception(f"Error compacting conversation: {e}")
-
+        raise Exception(f"Error compacting conversation: {e}") from e

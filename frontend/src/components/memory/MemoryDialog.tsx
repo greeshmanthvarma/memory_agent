@@ -64,7 +64,7 @@ export default function MemoryDialog({ open, onOpenChange, memory, fetchMemories
     }
   }
 
-  async function handleDelete(memoryId: number) {
+  async function handleDelete(memoryId: string) {
     try {
       const response = await fetch(`/api/memory/${memoryId}`, {
         method: 'DELETE',

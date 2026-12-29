@@ -24,10 +24,10 @@ export default function AppSidebar() {
   const [memoriesOpen, setMemoriesOpen] = useState(true)
   const [logMemoryOpen, setLogMemoryOpen] = useState(false)
   const [editProfileOpen, setEditProfileOpen] = useState(false)
-  const [hoveredConversationId, setHoveredConversationId] = useState<number | null>(null)
-  const [editingConversationId, setEditingConversationId] = useState<number | null>(null)
+  const [hoveredConversationId, setHoveredConversationId] = useState<string | null>(null)
+  const [editingConversationId, setEditingConversationId] = useState<string | null>(null)
   const [deleteConversationOpen, setDeleteConversationOpen] = useState(false)
-  const [deleteConversationId, setDeleteConversationId] = useState<number | null>(null)
+  const [deleteConversationId, setDeleteConversationId] = useState<string | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [editingConversationTitle, setEditingConversationTitle] = useState('')
   const [isUpdatingTitle, setIsUpdatingTitle] = useState(false)
@@ -35,7 +35,7 @@ export default function AppSidebar() {
   const navigate = useNavigate()
 
   const currentConversationId = location.pathname.startsWith('/app/chat/')
-    ? parseInt(location.pathname.split('/app/chat/')[1])
+    ? location.pathname.split('/app/chat/')[1] || null
     : null
 
   async function handleSignOut() {
@@ -53,7 +53,7 @@ export default function AppSidebar() {
     }
   }
 
-  async function handleDeleteConversation(conversationId: number) {
+  async function handleDeleteConversation(conversationId: string) {
     if (!conversationId) return
     setIsDeleting(true)
     try {
@@ -79,7 +79,7 @@ export default function AppSidebar() {
     }
   }
 
-  async function editConversationTitle(conversationId: number, title: string) {
+  async function editConversationTitle(conversationId: string, title: string) {
     if (!title || !title.trim()) {
       toast.error('Title cannot be empty')
       return
@@ -322,7 +322,7 @@ export default function AppSidebar() {
         open={deleteConversationOpen}
         onOpenChange={setDeleteConversationOpen}
         onDelete={handleDeleteConversation}
-        itemId={deleteConversationId ?? 0}
+        itemId={deleteConversationId ?? ''}
         isDeleting={isDeleting}
         itemType="conversation"
       />

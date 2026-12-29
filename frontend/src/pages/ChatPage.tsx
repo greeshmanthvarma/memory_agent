@@ -16,10 +16,12 @@ const POLL_INTERVAL_MS = 2000
 const POLL_TIMEOUT_MS = 20000
 
 interface LocalMessage {
-  id: string | number
+  id: string
   content: string
   role: 'user' | 'assistant'
-  conversation_id?: number
+  conversation_id?: string | null
+  created_at?: string
+  updated_at?: string
 }
 
 export default function ChatPage() {
@@ -124,7 +126,7 @@ export default function ChatPage() {
     }
   }
 
-  async function createConversation(): Promise<number | null> {
+  async function createConversation(): Promise<string | null> {
     try {
       const response = await fetch('/api/chat/conversation', { method: 'POST', credentials: 'include' })
       if (response.ok) {
@@ -141,7 +143,7 @@ export default function ChatPage() {
     }
   }
 
-  async function updateConversationTitle(id: number, message: string): Promise<string | null> {
+  async function updateConversationTitle(id: string, message: string): Promise<string | null> {
     try {
       const response = await fetch(`/api/chat/conversation/${id}/title`, {
         method: 'POST',
@@ -225,12 +227,12 @@ export default function ChatPage() {
   async function handleSendMessage() {
     if (!inputValue.trim()) return
     const message = inputValue.trim()
-    let currentConversationId: number | string | null = conversationId || conversation?.id || null
+    let currentConversationId: string | null = conversationId || conversation?.id || null
 
     if (!currentConversationId) {
       currentConversationId = await createConversation()
       if (!currentConversationId) { setError('Failed to create conversation'); return }
-      updateConversationTitle(currentConversationId as number, message)
+      updateConversationTitle(currentConversationId, message)
       loadedConversationIdRef.current = currentConversationId
       isSendingMessageRef.current = true
       navigate(`/app/chat/${currentConversationId}`, { replace: true })
@@ -425,7 +427,12 @@ export default function ChatPage() {
           </InputGroup>
         </div>
       </div>
-      <ViewMemoryChangesDialog open={viewChangesDialogOpen} onOpenChange={setViewChangesDialogOpen} memoryUpdate={memoryUpdate} />
+      <ViewMemoryChangesDialog
+        open={viewChangesDialogOpen}
+        onOpenChange={setViewChangesDialogOpen}
+        memoryUpdate={memoryUpdate}
+        onDiscarded={() => setMemoryUpdate((prev) => (prev ? { ...prev, status: 'discarded' } : null))}
+      />
     </div>
   )
 }
