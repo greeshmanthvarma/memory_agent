@@ -1,6 +1,6 @@
 import { InputGroup, InputGroupButton, InputGroupTextarea, InputGroupAddon } from "@/components/ui/input-group"
-import { ArrowUp, Sun, Moon } from "lucide-react"
-import { useTheme } from '@/ThemeContext'
+import { ArrowUp } from "lucide-react"
+import ThemeToggle from '@/components/ThemeToggle'
 import { useState, useEffect, useRef } from 'react'
 import { useAuth } from '@/AuthContext'
 import { useParams, useNavigate } from 'react-router-dom'
@@ -43,7 +43,6 @@ interface LiveTurn {
 function noop() {}
 
 export default function ChatPage() {
-  const { theme, toggleTheme } = useTheme()
   const [messages, setMessages] = useState<LocalMessage[]>([])
   const [liveTurns, setLiveTurns] = useState<Record<string, LiveTurn>>({})
   const [isStarting, setIsStarting] = useState(false)
@@ -395,13 +394,7 @@ export default function ChatPage() {
             </Tooltip>
           )}
         </div>
-        <button
-          onClick={toggleTheme}
-          className="shrink-0 p-2 rounded-full cursor-pointer bg-white/30 dark:bg-gray-900/50 backdrop-blur-xl border border-white/30 dark:border-white/10 hover:bg-white/40 dark:hover:bg-gray-900/60 transition-all"
-          aria-label="Toggle theme"
-        >
-          {theme === 'dark' ? <Sun className="w-5 h-5 text-black dark:text-white" /> : <Moon className="w-5 h-5 text-black dark:text-white" />}
-        </button>
+        <ThemeToggle />
       </div>
 
       <div

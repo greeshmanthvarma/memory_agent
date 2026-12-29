@@ -93,7 +93,7 @@ export default function RunDetails({ run, onSelectMemory }: RunDetailsProps) {
       )}
 
       {shown > 0 && (
-        <Section title={found > shown ? `Memories (top ${shown} of ${found})` : "Memories"}>
+        <Section title={found > shown ? `Memories (${shown} of ${found})` : "Memories"}>
           <MemoryCitations memories={run.retrieved_memories} onSelect={onSelectMemory} />
         </Section>
       )}

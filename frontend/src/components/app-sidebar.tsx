@@ -1,4 +1,4 @@
-import { SquarePen, Bubbles, ChevronDown, BrainCog, NotebookPen, User2, ChevronUp, LogOut, UserRoundPen, Ellipsis, Pencil, Trash2 } from "lucide-react"
+import { Activity, SquarePen, Bubbles, ChevronDown, BrainCog, NotebookPen, User2, ChevronUp, LogOut, UserRoundPen, Ellipsis, Pencil, Trash2 } from "lucide-react"
 import { useState, useRef } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -201,6 +201,14 @@ export default function AppSidebar() {
                   </DropdownMenu>
                 </SidebarMenuItem>
               )}
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild tooltip="Metrics">
+                  <Link to="/app/metrics">
+                    <Activity />
+                    <span>Metrics</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

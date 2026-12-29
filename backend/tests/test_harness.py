@@ -8,16 +8,21 @@ from types import SimpleNamespace
 from typing import Any, AsyncIterator
 import uuid
 
+from fastapi import FastAPI
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.database import get_db
 from app.db_models import (
     AgentRunModel,
+    AgentRunStepModel,
     ConversationCompactionModel,
     ConversationModel,
     MessageModel,
     MessageRole,
+    UserModel,
 )
 from app.harness.context import load_and_manage_context
 from app.harness.runner import HarnessRunner, _summarize_retrieved
@@ -39,7 +44,9 @@ from app.harness.types import (
     ToolResultEvent,
     UsageStats,
 )
+from app.middleware.auth import get_current_user
 from app.models import MemoryCreate, MemoryUpdate
+from app.routers.chatRoutes import chat_router
 from app.services.memory_service import create_memory, update_memory
 from app.utils.ids import uuid7
 from tests.conftest import make_unit_vector
@@ -493,3 +500,79 @@ async def test_memory_tool_registry_get_memory_history_in_postgres(db_session, t
     assert "Lived in Austin" in text_out
     assert "Moved to San Francisco" in text_out
     assert len(versions) == 2
+
+
+async def test_runs_endpoint_lists_recent_runs_and_summarizes_all(db_session, test_user):
+    other_user = UserModel(id=uuid7(), email=f"{uuid7().hex}@coherence.test", username=uuid7().hex)
+    db_session.add(other_user)
+    await db_session.commit()
+
+    now = datetime.now(timezone.utc)
+
+    def make_run(user_id, minutes_ago: int, **fields) -> AgentRunModel:
+        return AgentRunModel(user_id=user_id, created_at=now - timedelta(minutes=minutes_ago), **fields)
+
+    def usage(tokens_in: int, tokens_out: int, cost: float) -> dict[str, Any]:
+        return {"input_tokens": tokens_in, "output_tokens": tokens_out, "cost_usd": cost}
+
+    newest = make_run(
+        test_user.id, 1, mode="agentic", intent="personal", total_ms=4000, ttft_ms=3000, **usage(400, 40, 0.004)
+    )
+    newest.steps = [
+        AgentRunStepModel(step_name="respond", step_order=2, started_at=now, duration_ms=10),
+        AgentRunStepModel(step_name="load_context", step_order=1, started_at=now, duration_ms=5),
+    ]
+    db_session.add_all(
+        [
+            newest,
+            make_run(test_user.id, 2, mode="pipeline", intent="personal", total_ms=1000, ttft_ms=500,
+                     retry_count=2, **usage(100, 10, 0.001)),
+            make_run(test_user.id, 3, mode="pipeline", intent="general_knowledge", total_ms=3000, ttft_ms=700,
+                     **usage(200, 20, 0.002)),
+            # Token usage and latency are nullable and must not break aggregation
+            make_run(test_user.id, 4, mode="pipeline", intent=None),
+            make_run(other_user.id, 0, mode="pipeline", intent="personal", total_ms=99_999, **usage(9, 9, 9.0)),
+        ]
+    )
+    await db_session.commit()
+
+    app = FastAPI()
+    app.include_router(chat_router)
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/api/chat/runs", params={"limit": 2})
+            assert (await client.get("/api/chat/runs", params={"limit": 201})).status_code == 422
+            detail = await client.get(f"/api/chat/runs/{newest.id}")
+            app.dependency_overrides[get_current_user] = lambda: UserModel(id=uuid7())
+            empty = await client.get("/api/chat/runs")
+    finally:
+        await db_session.delete(other_user)
+        await db_session.commit()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [run["mode"] for run in body["runs"]] == ["agentic", "pipeline"]
+    assert [step["step_name"] for step in body["runs"][0]["steps"]] == ["load_context", "respond"]
+    assert detail.status_code == 200 and detail.json()["id"] == str(newest.id)
+
+    # The summary spans all four runs even though only two were listed
+    summary = body["summary"]
+    assert summary["total_runs"] == 4
+    assert summary["avg_total_ms"] == pytest.approx(2666.67)
+    assert summary["p50_total_ms"] == 3000
+    assert summary["p95_total_ms"] == 3900
+    assert summary["p50_ttft_ms"] == 700
+    assert summary["retry_rate"] == 0.25
+    assert (summary["total_input_tokens"], summary["total_output_tokens"]) == (700, 70)
+    assert summary["total_cost_usd"] == pytest.approx(0.007)
+    assert summary["by_intent"] == {"personal": 2, "general_knowledge": 1, "unclassified": 1}
+    assert summary["by_mode"]["pipeline"]["total_runs"] == 3
+    assert summary["by_mode"]["pipeline"]["p50_total_ms"] == 2000
+    assert summary["by_mode"]["agentic"]["retry_rate"] == 0
+
+    assert empty.json()["runs"] == []
+    assert empty.json()["summary"]["total_runs"] == 0
+    assert empty.json()["summary"]["p50_total_ms"] is None
+    assert set(empty.json()["summary"]["by_mode"]) == {"pipeline", "agentic"}

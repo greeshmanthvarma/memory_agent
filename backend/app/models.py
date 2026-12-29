@@ -144,6 +144,30 @@ class AgentRunRead(BaseModel):
     steps: List[AgentRunStepRead] = Field(default_factory=list)
 
 
+class RunMetrics(BaseModel):
+    """Aggregates over a set of agent runs. Latencies are null when no run recorded one."""
+
+    total_runs: int = 0
+    avg_total_ms: Optional[float] = None
+    p50_total_ms: Optional[float] = None
+    p95_total_ms: Optional[float] = None
+    p50_ttft_ms: Optional[float] = None
+    retry_rate: float = 0.0  # share of runs that retried retrieval at least once
+    total_input_tokens: int = 0
+    total_output_tokens: int = 0
+    total_cost_usd: float = 0.0
+
+
+class RunSummary(RunMetrics):
+    by_intent: dict[str, int] = Field(default_factory=dict)
+    by_mode: dict[str, RunMetrics] = Field(default_factory=dict)
+
+
+class AgentRunList(BaseModel):
+    runs: List[AgentRunRead] = Field(default_factory=list)
+    summary: RunSummary
+
+
 class SummarizeRequest(BaseModel):
     messages: List[Message]
     conversation_id: Optional[uuid.UUID] = None

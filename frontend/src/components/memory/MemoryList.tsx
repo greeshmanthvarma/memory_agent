@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge"
 import MatchBadge from "@/components/memory/MatchBadge"
 import { CATEGORY_LABELS, KIND_LABELS } from "@/lib/memories"
+import { formatRelativeTime } from "@/lib/utils"
 import type { Memory, MemoryMatch } from "@/types"
 
 const MAX_TAGS = 3
@@ -9,20 +10,6 @@ interface MemoryListProps {
   memories: Memory[]
   matches?: Map<string, MemoryMatch>
   onMemoryClick: (memory: Memory) => void
-}
-
-function getRelativeDate(dateString: string | null): string | null {
-  if (!dateString) return null
-  const date = new Date(dateString)
-  const now = new Date()
-  const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000)
-
-  if (diffInSeconds < 60) return 'just now'
-  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`
-  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`
-  if (diffInSeconds < 604800) return `${Math.floor(diffInSeconds / 86400)}d ago`
-  if (diffInSeconds < 2592000) return `${Math.floor(diffInSeconds / 604800)}w ago`
-  return `${Math.floor(diffInSeconds / 2592000)}mo ago`
 }
 
 export default function MemoryList({ memories, matches, onMemoryClick }: MemoryListProps) {
@@ -59,7 +46,7 @@ export default function MemoryList({ memories, matches, onMemoryClick }: MemoryL
                 )}
               </span>
               {memory.created_at && (
-                <span className="shrink-0 text-[10px] text-muted-foreground">{getRelativeDate(memory.created_at)}</span>
+                <span className="shrink-0 text-[10px] text-muted-foreground">{formatRelativeTime(memory.created_at)}</span>
               )}
             </div>
           </button>

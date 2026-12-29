@@ -9,8 +9,8 @@ import MemoryToolbar from '@/components/memory/MemoryToolbar'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { ArrowLeftIcon, Bubbles, LayoutGrid, Loader2, Moon, Sparkles, Sun, Waypoints } from 'lucide-react'
-import { useTheme } from '@/ThemeContext'
+import { ArrowLeftIcon, Bubbles, LayoutGrid, Loader2, Sparkles, Waypoints } from 'lucide-react'
+import ThemeToggle from '@/components/ThemeToggle'
 import { useNavigate } from 'react-router-dom'
 import { matchesFilters, NO_FILTERS, rankTags, type MemoryFilters } from '@/lib/memories'
 import { useMemoryInspector } from '@/hooks/use-memory-inspector'
@@ -36,7 +36,6 @@ export default function MemorySpacePage() {
   const { user } = useAuth()
   const [view, setView] = useState<ViewMode>('bubbles')
   const [graphRefreshKey, setGraphRefreshKey] = useState(0)
-  const { theme, toggleTheme } = useTheme()
   const navigate = useNavigate()
   const inspector = useMemoryInspector()
   const [filters, setFilters] = useState<MemoryFilters>(NO_FILTERS)
@@ -179,13 +178,7 @@ export default function MemorySpacePage() {
               ))}
             </TabsList>
           </Tabs>
-          <button
-            onClick={toggleTheme}
-            className="p-2 rounded-full cursor-pointer bg-white/30 dark:bg-gray-900/50 backdrop-blur-xl border border-white/30 dark:border-white/10 hover:bg-white/40 dark:hover:bg-gray-900/60 transition-all"
-            aria-label="Toggle theme"
-          >
-            {theme === 'dark' ? <Sun className="w-5 h-5 text-black dark:text-white" /> : <Moon className="w-5 h-5 text-black dark:text-white" />}
-          </button>
+          <ThemeToggle />
         </div>
       </div>
       {isLoading ? (

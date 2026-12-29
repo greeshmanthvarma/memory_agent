@@ -208,6 +208,28 @@ export interface AgentRun {
   steps: AgentRunStep[]
 }
 
+/** Latencies are null when no run recorded one. */
+export interface RunMetrics {
+  total_runs: number
+  avg_total_ms: number | null
+  p50_total_ms: number | null
+  p95_total_ms: number | null
+  p50_ttft_ms: number | null
+  retry_rate: number
+  total_input_tokens: number
+  total_output_tokens: number
+  total_cost_usd: number
+}
+
+/** Response of GET /api/chat/runs. The summary covers every run, not just the listed ones. */
+export interface AgentRunList {
+  runs: AgentRun[]
+  summary: RunMetrics & {
+    by_intent: Record<string, number>
+    by_mode: Record<AgentMode, RunMetrics>
+  }
+}
+
 interface RunEventBase {
   run_id: string
   timestamp: string

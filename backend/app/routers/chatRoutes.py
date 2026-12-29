@@ -16,6 +16,7 @@ from app.db_models import AgentRunModel, ConversationModel, MessageModel, UserMo
 from app.harness.types import ReflectionInput, TokenDeltaEvent
 from app.middleware.auth import get_current_user
 from app.models import (
+    AgentRunList,
     AgentRunRead,
     AgentRunStepRead,
     ChatRequest,
@@ -44,6 +45,7 @@ from app.services.llm_service import (
     summarize_conversation as summarize_conversation_service,
 )
 from app.services.memory_service import create_memory as create_memory_service
+from app.services.run_metrics_service import summarize_agent_runs
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +192,30 @@ async def get_conversation_runs(
         return [_agent_run_to_read(run) for run in runs]
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# Declared before /runs/{run_id} so the static path is matched first.
+@chat_router.get("/runs")
+async def list_runs(
+    limit: int = Query(50, ge=1, le=200, description="Most recent runs to return; the summary covers all runs."),
+    user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AgentRunList:
+    """Return the user's most recent run traces plus aggregate metrics over all of their runs."""
+    try:
+        result = await db.execute(
+            select(AgentRunModel)
+            .options(selectinload(AgentRunModel.steps))
+            .where(AgentRunModel.user_id == user.id)
+            .order_by(AgentRunModel.created_at.desc())
+            .limit(limit)
+        )
+        return AgentRunList(
+            runs=[_agent_run_to_read(run) for run in result.scalars().all()],
+            summary=await summarize_agent_runs(user.id, db),
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
