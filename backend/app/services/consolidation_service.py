@@ -49,7 +49,7 @@ async def consolidate_episodic_memories(
             or_(MemoryModel.kind == MemoryKind.EPISODIC, MemoryModel.memory_category == "event"),
             MemoryModel.created_at >= cutoff,
             MemoryModel.valid_from.between(cutoff, now),
-            or_(MemoryModel.valid_to.is_(None), MemoryModel.valid_to > now),
+            or_(MemoryModel.valid_to.is_(None), MemoryModel.valid_to >= cutoff),
         )
         .order_by(MemoryModel.valid_from, MemoryModel.id)
     )

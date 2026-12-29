@@ -403,6 +403,8 @@ async def test_consolidation_preserves_events_and_deduplicates_patterns(db_sessi
             content=f"Ran at sunrise on day {i}",
             kind="episodic" if i else "semantic",
             memory_category="event" if i != 1 else "fact",
+            valid_from=datetime.now(UTC) - timedelta(days=i + 1),
+            valid_to=(datetime.now(UTC) - timedelta(days=i + 1)) if i == 2 else None,
         )
         result = await create_memory(event, make_unit_vector(i), uid, db_session)
         events.append(result["memory"])
@@ -459,7 +461,11 @@ async def test_consolidation_preserves_events_and_deduplicates_patterns(db_sessi
             "skipped_duplicates": 1,
         }
     db_session.expire_all()
-    for event in events:
+    for idx, event in enumerate(events):
         row = await db_session.get(MemoryModel, event.id)
         assert row.content == event.content
-        assert row.superseded_by_id is row.superseded_at is row.valid_to is None
+        assert row.superseded_by_id is None and row.superseded_at is None
+        if idx < 2:
+            assert row.valid_to is None
+        else:
+            assert row.valid_to is not None
