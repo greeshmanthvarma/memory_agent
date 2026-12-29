@@ -54,7 +54,6 @@ from app.harness.types import (
     UsageStats,
 )
 from app.services.embedding_service import embed_text
-from app.services.memory_service import get_memory_by_query
 from app.services.search_service import SearchFilters
 
 logger = logging.getLogger(__name__)
@@ -108,13 +107,17 @@ class HarnessRunner:
         provider: LLMProvider | None = None,
         session_factory: Callable[[], AsyncSession] = AsyncSessionLocal,
         embed_fn: EmbedFn = embed_text,
-        retrieve_fn: RetrieveFn = get_memory_by_query,
+        retrieve_fn: RetrieveFn | None = None,
         hooks: list[RunHook] | None = None,
         record_trace: bool = True,
     ) -> None:
         self._provider = provider or get_default_provider()
         self._session_factory = session_factory
         self._embed_fn = embed_fn
+        if retrieve_fn is None:
+            from app.services.memory_service import get_memory_by_query
+
+            retrieve_fn = get_memory_by_query
         self._retrieve_fn = retrieve_fn
         self._extra_hooks = list(hooks or [])
         self._record_trace = record_trace

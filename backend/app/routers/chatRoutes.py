@@ -2,17 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import List, Optional
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.database import get_db
-from app.db_models import ConversationModel, MessageModel, UserModel
-from app.deps import get_compiled_graph
+from app.db_models import AgentRunModel, ConversationModel, MessageModel, UserModel
+from app.harness.types import ReflectionInput, TokenDeltaEvent
 from app.middleware.auth import get_current_user
 from app.models import (
+    AgentRunRead,
+    AgentRunStepRead,
     ChatRequest,
     ConversationCreate,
     ConversationRead,
@@ -33,13 +38,12 @@ from app.services.db_service import (
 )
 from app.services.embedding_service import embed_text
 from app.services.llm_service import (
-    chat as chat_service,
     get_title as get_title_service,
     reflection as reflection_service,
+    run_chat_turn,
     summarize_conversation as summarize_conversation_service,
 )
 from app.services.memory_service import create_memory as create_memory_service
-from app.state_models import ReflectionInput
 
 logger = logging.getLogger(__name__)
 
@@ -49,67 +53,107 @@ chat_router = APIRouter(
 )
 
 
+def _agent_run_to_read(run: AgentRunModel) -> AgentRunRead:
+    ordered_steps = sorted(run.steps or [], key=lambda s: (s.step_order, s.started_at))
+    return AgentRunRead(
+        id=run.id,
+        conversation_id=run.conversation_id,
+        mode=run.mode,
+        intent=run.intent,
+        retrieval_query=run.retrieval_query,
+        retry_count=run.retry_count or 0,
+        retrieved_memories=list(run.retrieved_memories or []),
+        total_ms=run.total_ms,
+        ttft_ms=run.ttft_ms,
+        input_tokens=run.input_tokens,
+        output_tokens=run.output_tokens,
+        cost_usd=run.cost_usd,
+        created_at=run.created_at,
+        steps=[
+            AgentRunStepRead(
+                id=s.id,
+                step_name=s.step_name,
+                step_order=s.step_order,
+                started_at=s.started_at,
+                duration_ms=s.duration_ms,
+                metadata=dict(s.step_metadata or {}),
+            )
+            for s in ordered_steps
+        ],
+    )
+
+
 @chat_router.post("")
 @chat_router.post("/")
 async def chat(
-    request: ChatRequest,
+    request_body: ChatRequest,
+    http_request: Request,
+    stream_format: Optional[str] = Query(
+        default=None,
+        description="Set to 'sse' (or send Accept: text/event-stream) for structured RunEvent SSE streaming.",
+    ),
     user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    graph=Depends(get_compiled_graph),
 ):
     try:
-        conversation = await db_get_conversation(request.conversation_id, user.id, db)
-        thread_id = f"{user.id}_{conversation.id}"
+        await db_get_conversation(request_body.conversation_id, user.id, db)
 
         user_query = MessageModel(
-            content=request.user_message,
+            content=request_body.user_message,
             role="user",
-            conversation_id=request.conversation_id,
+            conversation_id=request_body.conversation_id,
         )
         await db_create_message(user_query, db)
 
+        accept_header = (http_request.headers.get("accept") or "").lower()
+        use_sse = (stream_format == "sse") or ("text/event-stream" in accept_header)
+
         async def stream():
-            full = []
-            state_capture = {"retrieval_results": []}
+            state_out: dict = {}
             try:
-                async for chunk in chat_service(
+                async for event in run_chat_turn(
                     user=user,
-                    user_message=request.user_message,
-                    thread_id=thread_id,
-                    state_capture=state_capture,
-                    graph=graph,
+                    conversation_id=request_body.conversation_id,
+                    user_message=request_body.user_message,
+                    mode=request_body.mode,
+                    state_out=state_out,
                 ):
-                    full.append(chunk)
-                    yield chunk
-                    await asyncio.sleep(0)
+                    if use_sse:
+                        yield event.to_sse()
+                        await asyncio.sleep(0)
+                    elif isinstance(event, TokenDeltaEvent):
+                        yield event.delta
+                        await asyncio.sleep(0)
             finally:
-                if full:
-                    text = "".join(full)
+                turn_state = state_out.get("turn_state")
+                text = turn_state.assistant_response if turn_state else ""
+                if text:
                     assistant_response = MessageModel(
                         content=text,
                         role="assistant",
-                        conversation_id=request.conversation_id,
+                        conversation_id=request_body.conversation_id,
                     )
                     await db_create_message(assistant_response, db)
                     try:
                         reflection_input = ReflectionInput(
                             user_id=user.id,
-                            user_message=request.user_message,
-                            conversation_id=request.conversation_id,
+                            user_message=request_body.user_message,
+                            conversation_id=request_body.conversation_id,
                             assistant_response=text,
-                            retrieval_results=state_capture["retrieval_results"],
+                            retrieval_results=turn_state.retrieval_results,
+                            trigger_run_id=turn_state.config.run_id,
                         )
                         asyncio.create_task(reflection_service(reflection_input))
                     except Exception:
                         logger.exception(
                             "Failed to schedule reflection for conversation_id=%s user_id=%s",
-                            request.conversation_id,
+                            request_body.conversation_id,
                             user.id,
                         )
 
         return StreamingResponse(
             stream(),
-            media_type="text/plain",
+            media_type="text/event-stream" if use_sse else "text/plain",
             headers={
                 "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
@@ -122,6 +166,55 @@ async def chat(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error chatting: {str(e)}")
+
+
+@chat_router.get("/conversation/{conversation_id}/runs")
+async def get_conversation_runs(
+    conversation_id: uuid.UUID,
+    user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> List[AgentRunRead]:
+    """Return persisted agent run traces (with step spans) for a conversation."""
+    try:
+        await db_get_conversation(conversation_id, user.id, db)
+        result = await db.execute(
+            select(AgentRunModel)
+            .options(selectinload(AgentRunModel.steps))
+            .where(
+                AgentRunModel.conversation_id == conversation_id,
+                AgentRunModel.user_id == user.id,
+            )
+            .order_by(AgentRunModel.created_at.asc())
+        )
+        runs = result.scalars().all()
+        return [_agent_run_to_read(run) for run in runs]
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@chat_router.get("/runs/{run_id}")
+async def get_run_by_id(
+    run_id: uuid.UUID,
+    user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AgentRunRead:
+    """Return a single persisted agent run trace by UUID."""
+    try:
+        result = await db.execute(
+            select(AgentRunModel)
+            .options(selectinload(AgentRunModel.steps))
+            .where(AgentRunModel.id == run_id, AgentRunModel.user_id == user.id)
+        )
+        run = result.scalar_one_or_none()
+        if run is None:
+            raise HTTPException(status_code=404, detail="Agent run not found")
+        return _agent_run_to_read(run)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @chat_router.post("/conversation")

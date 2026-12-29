@@ -115,6 +115,33 @@ class UserLogin(BaseModel):
 class ChatRequest(BaseModel):
     user_message: str
     conversation_id: uuid.UUID
+    mode: Literal["pipeline", "agentic"] = "pipeline"
+
+
+class AgentRunStepRead(BaseModel):
+    id: uuid.UUID
+    step_name: str
+    step_order: int
+    started_at: datetime
+    duration_ms: float
+    metadata: dict = Field(default_factory=dict)
+
+
+class AgentRunRead(BaseModel):
+    id: uuid.UUID
+    conversation_id: Optional[uuid.UUID] = None
+    mode: str
+    intent: Optional[str] = None
+    retrieval_query: Optional[str] = None
+    retry_count: int = 0
+    retrieved_memories: List[dict] = Field(default_factory=list)
+    total_ms: Optional[float] = None
+    ttft_ms: Optional[float] = None
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cost_usd: Optional[float] = None
+    created_at: datetime
+    steps: List[AgentRunStepRead] = Field(default_factory=list)
 
 
 class SummarizeRequest(BaseModel):

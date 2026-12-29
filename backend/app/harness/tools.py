@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.harness.types import StructuredQueryFilters
 from app.services.db_service import db_get_memory_history
 from app.services.embedding_service import embed_text
-from app.services.memory_service import db_memory_to_memory, get_memory_by_query
 from app.services.search_service import SearchFilters
 from app.utils.ids import parse_uuid
 
@@ -76,11 +75,15 @@ class MemoryToolRegistry:
         user_id: uuid.UUID,
         session_factory: Callable[[], AsyncSession],
         embed_fn: EmbedFn = embed_text,
-        retrieve_fn: RetrieveFn = get_memory_by_query,
+        retrieve_fn: RetrieveFn | None = None,
     ) -> None:
         self._user_id = user_id
         self._session_factory = session_factory
         self._embed_fn = embed_fn
+        if retrieve_fn is None:
+            from app.services.memory_service import get_memory_by_query
+
+            retrieve_fn = get_memory_by_query
         self._retrieve_fn = retrieve_fn
 
     def openai_tool_definitions(self) -> list[dict[str, Any]]:
@@ -185,6 +188,8 @@ class MemoryToolRegistry:
                     versions = await db_get_memory_history(mem_uuid, self._user_id, db)
                 except ValueError:
                     return f"Memory {raw_id} not found.", []
+            from app.services.memory_service import db_memory_to_memory
+
             converted = [{"memory": db_memory_to_memory(v), "similarity": 1.0, "rrf_score": 0.0} for v in versions]
             lines = [
                 f"- [id={v.id}] valid_from={v.valid_from.isoformat()} valid_to={v.valid_to.isoformat() if v.valid_to else 'present'} "

@@ -14,7 +14,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.database import AsyncSessionLocal, engine
-from app.graph import compile_graph
 from app.routers.authRoutes import auth_router
 from app.routers.chatRoutes import chat_router
 from app.routers.memoryRoutes import memory_router
@@ -27,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Coherence Memory Agent API",
-    description="FastAPI application for Coherence Memory Agent (v2 — Postgres pgvector + BM25/FTS)",
+    description="FastAPI application for Coherence v2 (Custom Async Harness + Postgres pgvector/BM25)",
     version="2.0.0",
 )
 
@@ -60,34 +59,27 @@ app.include_router(chat_router)
 
 @app.on_event("startup")
 async def startup_event():
-    graph, pool = await compile_graph()
-    app.state.graph = graph
-    app.state.checkpointer_pool = pool
-
     try:
         async with AsyncSessionLocal() as session:
             await detect_search_backend(session, force_refresh=True)
             await db_reap_stale_mutation_jobs(session)
-    except Exception as e:
-        logger.warning("Startup DB initialization warning: %s", e)
+    except Exception as exc:
+        logger.warning("Startup DB initialization warning: %s", exc)
 
 
 @app.on_event("shutdown")
 async def shutdown_event():
     try:
         await stop_mutation_worker()
-    except Exception as e:
-        logger.warning("Error stopping mutation worker: %s", e)
+    except Exception as exc:
+        logger.warning("Error stopping mutation worker: %s", exc)
 
     for closer in (close_search_http_client, close_embedding_client, close_llm_client):
         try:
             await closer()
-        except Exception as e:
-            logger.warning("Error closing async client %s: %s", closer.__name__, e)
+        except Exception as exc:
+            logger.warning("Error closing async client %s: %s", closer.__name__, exc)
 
-    pool = getattr(app.state, "checkpointer_pool", None)
-    if pool:
-        await pool.close()
     await engine.dispose()
 
 
