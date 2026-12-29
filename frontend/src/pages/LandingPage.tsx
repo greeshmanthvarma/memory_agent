@@ -1,44 +1,13 @@
 import { useEffect, useState, useRef, useLayoutEffect, type CSSProperties } from 'react'
 import { useAuth } from '@/AuthContext'
-import { useNavigate, Link } from 'react-router-dom'
-import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
-import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
+import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'motion/react'
 import { useTheme } from '@/ThemeContext'
-import { Sun, Moon, ExternalLinkIcon, MousePointer, PanelRight, SquarePen, Bubbles, MessageSquare, Search, Reply, BrainCog, ScanSearch, Sparkles, Info } from "lucide-react"
-
-const DEMO_OFFLINE = false
-import MemoryBubble from '@/components/memory/MemoryBubble'
+import { Sun, Moon, MousePointer, PanelRight, SquarePen, Bubbles, MessageSquare, Search, Reply, BrainCog, ScanSearch, Sparkles, Info } from "lucide-react"
 import AnimatedPulse from '@/components/animatedPulse'
-import type { Memory } from '@/types'
-
-interface BubbleStub {
-  id: string
-  content: string
-  style: React.CSSProperties
-}
-
-const LEFT_BUBBLES: BubbleStub[] = [
-  { id: 'landing-l-1', content: 'Prefers dark mode for coding', style: { top: '20%', left: '8%' } },
-  { id: 'landing-l-2', content: 'Meeting with Alex on Thursday', style: { top: '55%', left: '3%' } },
-  { id: 'landing-l-3', content: 'Birthday is in March', style: { top: '75%', left: '12%' } },
-]
-const RIGHT_BUBBLES: BubbleStub[] = [
-  { id: 'landing-r-1', content: 'Working on a memory agent project', style: { top: '30%', right: '8%' } },
-  { id: 'landing-r-2', content: 'Likes coffee in the morning', style: { top: '50%', right: '4%' } },
-  { id: 'landing-r-3', content: 'Traveling to Paris next month', style: { top: '78%', right: '10%' } },
-]
-
-function stubToMemory(b: BubbleStub): Memory {
-  return {
-    id: b.id, content: b.content, summary_long: null,
-    memory_type: 'implicit', kind: 'semantic', memory_category: null, source: 'chat',
-    conversation_id: null, user_id: '', importance_score: 5, confidence: 1, access_count: 0,
-    tags: [], valid_from: '', valid_to: null, superseded_by_id: null, superseded_at: null,
-    last_accessed_at: null, created_at: '', updated_at: '',
-  }
-}
+import BenchmarkStrip from '@/components/landing/BenchmarkStrip'
+import Hero from '@/components/landing/Hero'
+import { DEMO_OFFLINE } from '@/components/landing/constants'
 
 const MUTATION_CARDS = [
   {
@@ -292,9 +261,8 @@ function PipelineSection({ pageRef }: { pageRef: React.RefObject<HTMLDivElement 
 }
 
 export default function LandingPage() {
-  const { user, refreshUser } = useAuth()
+  const { user } = useAuth()
   const navigate = useNavigate()
-  const [isDemoLoading, setIsDemoLoading] = useState(false)
   const [isChatHovered, setIsChatHovered] = useState(false)
   const [isSummaryHovered, setIsSummaryHovered] = useState(false)
   const [isReflectionHovered, setIsReflectionHovered] = useState(false)
@@ -303,12 +271,12 @@ export default function LandingPage() {
   const summarizeConversationRef = useRef<HTMLDivElement>(null)
   const summaryOverlayRef = useRef<HTMLDivElement>(null)
   const summaryChatRef = useRef<HTMLDivElement>(null)
-  const { theme, toggleTheme } = useTheme()
+  const { theme } = useTheme()
   const CURSOR_SIZE = 16
 
   useEffect(() => {
     if (user) navigate('/app/chat')
-  }, [user])
+  }, [user, navigate])
 
   const [cursorStart, setCursorStart] = useState({ x: 0, y: 0 })
   useLayoutEffect(() => {
@@ -333,29 +301,6 @@ export default function LandingPage() {
     const t = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(t)
   }, [isSummaryHovered])
-
-  async function handleTryDemo() {
-    setIsDemoLoading(true)
-    try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: 'Demo', password: 'demo1234' }),
-        credentials: 'include',
-      })
-      if (response.ok) {
-        await refreshUser()
-        toast.success('Demo loaded. Explore the app.')
-        navigate('/app/chat')
-      } else {
-        toast.error("Couldn't load demo. The database might be napping (free tier :( ). Give it a few seconds and try again!")
-      }
-    } catch {
-      toast.error("Couldn't connect. Check your connection, or wait a moment. Server might be waking up (free tier :( ). Try again!")
-    } finally {
-      setIsDemoLoading(false)
-    }
-  }
 
   const responseContainer = {
     hidden: {},
@@ -382,100 +327,8 @@ export default function LandingPage() {
       <div className="fixed size-full inset-0 z-0 pointer-events-none">
         <AnimatedPulse theme={theme} />
       </div>
-      <section className="min-h-svh w-full flex flex-col items-center justify-center p-6 md:p-10 relative z-10">
-        <motion.div
-          initial={{ opacity: 0, filter: 'blur(10px)' }}
-          animate={{ opacity: 1, filter: 'blur(0px)' }}
-          transition={{ duration: 0.3, ease: 'easeInOut', delay: 0.5 }}
-          className="hidden lg:block absolute inset-0 pointer-events-none opacity-70 z-[1]"
-        >
-          {LEFT_BUBBLES.map((m) => (
-            <div key={m.id} className="absolute" style={m.style}>
-              <MemoryBubble memory={stubToMemory(m)} onClick={() => {}} />
-            </div>
-          ))}
-          {RIGHT_BUBBLES.map((m) => (
-            <div key={m.id} className="absolute" style={m.style}>
-              <MemoryBubble memory={stubToMemory(m)} onClick={() => {}} />
-            </div>
-          ))}
-        </motion.div>
-        <motion.div
-          className={`absolute w-full flex justify-between items-center gap-1 px-2 sm:px-4 min-w-0 ${DEMO_OFFLINE ? 'top-12 sm:top-12' : 'top-3 sm:top-4'}`}
-          initial={{ opacity: 0, filter: 'blur(10px)' }}
-          animate={{ opacity: 1, filter: 'blur(0px)' }}
-          transition={{ duration: 0.3, ease: 'easeInOut', delay: 0.5 }}
-        >
-          <div className="flex min-w-0 shrink items-center gap-2 px-1 sm:px-4">
-            <img src="/logo.svg" alt="Coherence" className="h-6 w-6 flex-shrink-0 dark:invert" />
-            <p className="text-xl sm:text-2xl font-bold text-neutral-700 dark:text-white truncate">Coherence</p>
-          </div>
-          <div className="flex shrink-0 items-center justify-center gap-1 sm:gap-2 pl-1">
-            {!DEMO_OFFLINE && (
-              <>
-                <Link to="/register">
-                  <Button size="sm" className="cursor-pointer text-xs sm:text-sm h-7 sm:h-9 px-1.5 sm:px-4">Get started</Button>
-                </Link>
-                <Link to="/login">
-                  <Button size="sm" variant="outline" className="cursor-pointer text-xs sm:text-sm h-8 sm:h-9 px-2 sm:px-4">Sign in</Button>
-                </Link>
-              </>
-            )}
-            <a href="https://github.com/greeshmanthvarma/memory_agent" target="_blank" rel="noopener noreferrer">
-              <Button size="sm" variant="outline" className="cursor-pointer text-xs sm:text-sm h-7 sm:h-9 px-1.5 sm:px-4">
-                <span className="sm:hidden">Git</span>
-                <span className="hidden sm:inline">GitHub</span>
-                <ExternalLinkIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 ml-0.5 hidden sm:inline" />
-              </Button>
-            </a>
-            <button
-              onClick={toggleTheme}
-              className="p-1.5 sm:p-2 rounded-full cursor-pointer bg-white/30 dark:bg-gray-900/50 backdrop-blur-xl border border-white/30 dark:border-white/10 hover:bg-white/40 dark:hover:bg-gray-900/60 transition-all"
-              aria-label="Toggle theme"
-            >
-              {theme === 'dark' ? <Sun className="w-4 h-4 sm:w-5 sm:h-5 text-black dark:text-white" /> : <Moon className="w-4 h-4 sm:w-5 sm:h-5 text-black dark:text-white" />}
-            </button>
-          </div>
-        </motion.div>
-        <motion.div
-          initial={{ opacity: 0, y: 24, filter: 'blur(4px)' }}
-          animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-          transition={{ duration: 0.5, ease: 'easeOut', delay: 0.3 }}
-          className="relative z-10 flex items-center justify-center w-full max-w-6xl mx-auto px-3 sm:px-4"
-        >
-          <div className="flex flex-col items-center justify-center gap-2 sm:gap-3 flex-1 min-w-0">
-            <h1 className="text-2xl px-4 md:text-4xl lg:text-5xl font-bold text-neutral-700 dark:text-white max-w-4xl leading-tight tracking-tight text-center mx-auto">
-              An AI that{' '}
-              <span className="relative inline-block px-2">
-                <motion.span
-                  className="absolute inset-0 rounded-md bg-indigo-500/30 dark:bg-green-500/20"
-                  initial={{ scaleX: 0 }}
-                  animate={{ scaleX: 1 }}
-                  transition={{ duration: 0.6, ease: 'easeInOut', delay: 1 }}
-                  style={{ transformOrigin: 'left' }}
-                />
-                <span className="relative z-10 font-extrabold text-foreground">remembers and adapts</span>
-              </span>{' '}
-              across conversations.
-            </h1>
-            <p className="text-sm sm:text-base text-neutral-500 dark:text-neutral-400 max-w-2xl text-center mx-auto leading-snug tracking-tight">
-              Persistent memory powered by semantic search and intelligent recall.
-            </p>
-            {!DEMO_OFFLINE && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button size="lg" variant="outline" className="mt-3 sm:mt-4 cursor-pointer text-sm sm:text-base" onClick={handleTryDemo} disabled={isDemoLoading}>
-                    {isDemoLoading ? 'Loading...' : 'Try demo'}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p className="text-xs text-muted-foreground">If it doesn&apos;t load, try again. The database may be waking up.</p>
-                </TooltipContent>
-              </Tooltip>
-            )}
-          </div>
-        </motion.div>
-      </section>
+      <Hero />
+      <BenchmarkStrip />
       <PipelineSection pageRef={pageRef} />
       <section className="w-full max-w-7xl mx-auto px-4 mt-24 md:mt-32 mb-24 md:mb-32 relative z-10">
         <div className="grid grid-cols-1 md:grid-cols-3 md:grid-rows-[12rem_18rem] gap-2 min-w-0">
