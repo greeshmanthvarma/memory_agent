@@ -24,6 +24,7 @@ from app.services.db_service import (
     db_touch_memories_accessed,
     db_update_memory,
 )
+from app.services.scoring_service import compute_composite_score
 from app.services.search_service import (
     SearchFilters,
     find_similar_memories_cosine,
@@ -175,10 +176,12 @@ async def get_memory_by_query(
     if not ranked:
         return []
 
+    now = datetime.now(timezone.utc)
     memories = [
         {
             "memory": db_memory_to_memory(item["memory"]),
             "similarity": item["similarity"],
+            "composite_score": compute_composite_score(item["memory"], item["similarity"], now),
             "rrf_score": item.get("rrf_score", 0.0),
         }
         for item in ranked
@@ -191,7 +194,7 @@ async def get_memory_by_query(
             # Never fail retrieval if touch telemetry fails
             pass
 
-    return sorted(memories, key=lambda x: x["similarity"], reverse=True)
+    return sorted(memories, key=lambda x: x["composite_score"], reverse=True)
 
 
 async def update_memory(

@@ -51,6 +51,7 @@ NO_RETRY_CONTEXT = "This is the first retrieval attempt."
 RESPONSE_SYSTEM_PROMPT = """
 You are Coherence, a helpful personal AI assistant with access to the user's long-term memories.
 {compaction_block}
+{profile_block}
 Memories relevant to this conversation:
 {memory_context}
 
@@ -62,7 +63,7 @@ Guidelines:
 Memory usage:
 - "explicit" memories were manually added by the user and are highly reliable.
 - "implicit" memories were auto-extracted from past conversations.
-- Memories are ordered by relevance (top items are strongest).
+- Memory order considers relevance, recency, and importance.
 - If memories conflict, prioritize explicit over implicit, and newer over older.
 
 Temporal context:
@@ -77,6 +78,7 @@ Tone:
 AGENTIC_SYSTEM_PROMPT = """
 You are Coherence, a helpful personal AI assistant equipped with tools to search the user's long-term memory store.
 {compaction_block}
+{profile_block}
 
 When deciding whether to call tools:
 - For pure general-knowledge questions (e.g. "explain binary search"), answer directly without calling memory tools.

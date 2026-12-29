@@ -1,16 +1,22 @@
-from unittest.mock import AsyncMock
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db_models import ConversationModel, MemoryModel, MemoryMutationQueueModel
-from app.harness.types import ReflectionBatchOutput, ReflectionInput, ReflectionOutput
+from app.harness.runner import HarnessRunner
+from app.harness.types import QueryAnalysisOutput, ReflectionBatchOutput, ReflectionInput, ReflectionOutput, RunConfig
+from app.models import MemoryCreate
+from app.services.scoring_service import compute_composite_score
 from app.services import llm_service
 from app.services.db_service import db_mark_mutation_done
-from app.services.memory_service import discard_mutation_job
+from app.services.memory_service import create_memory, discard_mutation_job, get_memory_by_query
 from app.utils.ids import uuid7
 from tests.conftest import make_unit_vector
+from tests.test_harness import FakeProvider
 
 
 def test_legacy_reflection_and_importance_bounds():
@@ -60,3 +66,53 @@ async def test_atomic_reflection_jobs_and_independent_discard(db_session, test_u
     await discard_mutation_job(jobs[0].id, test_user.id, db_session)
     assert await db_session.get(MemoryModel, jobs[0].after_memory_ids[0]) is None
     assert await db_session.get(MemoryModel, jobs[1].after_memory_ids[0]) is not None
+
+
+def test_decay_reinforcement_and_durable_floor():
+    now = datetime.now(timezone.utc)
+
+    def score(**changes):
+        fields = dict(created_at=now - timedelta(days=90), last_accessed_at=None,
+                      memory_type="implicit", kind="semantic", access_count=0, importance_score=5)
+        return compute_composite_score(SimpleNamespace(**(fields | changes)), 0.6, now)
+
+    assert score() < score(access_count=10) < score(last_accessed_at=now)
+    assert score() < score(importance_score=9)
+    for durable in [dict(memory_type="explicit"), dict(kind="core"), dict(kind="procedural")]:
+        assert score(**durable) > score(access_count=10)
+
+
+async def test_composite_order_preserves_raw_relevance(db_session, test_user, monkeypatch):
+    rows = []
+    for i, importance in enumerate([1, 10]):
+        result = await create_memory(MemoryCreate(content=str(i), importance_score=importance),
+                                     make_unit_vector(i), test_user.id, db_session)
+        rows.append(await db_session.get(MemoryModel, result["memory"].id))
+    monkeypatch.setattr("app.services.memory_service.hybrid_search_and_rerank", AsyncMock(return_value=[
+        {"memory": rows[0], "similarity": 0.8}, {"memory": rows[1], "similarity": 0.7},
+    ]))
+    hits = await get_memory_by_query("query", make_unit_vector(0), test_user.id, db_session)
+    assert [item["similarity"] for item in hits] == [0.7, 0.8]
+    assert hits[0]["composite_score"] > hits[1]["composite_score"]
+
+
+@pytest.mark.parametrize("mode", ["agentic", "pipeline"])
+async def test_pinned_profile_in_both_modes(mode, db_session, test_user):
+    for i, (content, kind) in enumerate([("Use metric", "procedural"), ("Lives in Seattle", "core"),
+                                          ("Other fact", "semantic"), ("Expired fact", "core")]):
+        memory = MemoryCreate(content=content, kind=kind, importance_score=5+i,
+                              valid_to=datetime.now(timezone.utc) if i == 3 else None)
+        await create_memory(memory, make_unit_vector(i), test_user.id, db_session)
+    provider = FakeProvider(qa_responses=[QueryAnalysisOutput(intent="general_knowledge")])
+    provider.create_tool_turn = AsyncMock(wraps=provider.create_tool_turn)
+    provider.stream_text = Mock(wraps=provider.stream_text)
+    runner = HarnessRunner(provider=provider, record_trace=False,
+                           session_factory=async_sessionmaker(db_session.bind, expire_on_commit=False))
+    cfg = RunConfig(user_id=test_user.id, conversation_id=uuid7(), user_message="Hello", mode=mode)
+    events = [event async for event in runner.run(cfg)]
+    assert events[-1].event == "run_completed"
+    call = provider.create_tool_turn if mode == "agentic" else provider.stream_text
+    prompt = call.call_args.kwargs["instructions"]
+    assert "Core user profile & preferences" in prompt
+    assert prompt.index("Lives in Seattle") < prompt.index("Use metric")
+    assert "Other fact" not in prompt and "Expired fact" not in prompt

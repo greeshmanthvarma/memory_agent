@@ -261,6 +261,7 @@ class TurnState:
     config: RunConfig
     conversation_messages: list[dict[str, str]] = field(default_factory=list)
     compacted_summary: str | None = None
+    profile_block: str = ""
     intent: IntentType | None = None
     retrieval_query: str | None = None
     filters: StructuredQueryFilters = field(default_factory=StructuredQueryFilters)

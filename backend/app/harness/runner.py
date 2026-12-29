@@ -53,6 +53,7 @@ from app.harness.types import (
     TurnState,
     UsageStats,
 )
+from app.services.db_service import db_get_core_profile_memories
 from app.services.embedding_service import embed_text
 from app.services.search_service import SearchFilters
 
@@ -95,7 +96,7 @@ def _merge_retrieval_results(existing: list[dict[str, Any]], incoming: list[dict
         mid = mem.id
         if mid not in seen or float(r.get("similarity", 0.0)) > float(seen[mid].get("similarity", 0.0)):
             seen[mid] = r
-    return sorted(seen.values(), key=lambda x: float(x.get("similarity", 0.0)), reverse=True)
+    return sorted(seen.values(), key=lambda x: float(x.get("composite_score", x.get("similarity", 0.0))), reverse=True)
 
 
 class HarnessRunner:
@@ -253,6 +254,14 @@ class HarnessRunner:
                 keep_recent_messages=state.config.keep_recent_messages,
             )
 
+            try:
+                profile = await db_get_core_profile_memories(state.config.user_id, db)
+                if profile:
+                    lines = ["- " + " ".join(m.content.split())[:300] for m in profile]
+                    state.profile_block = "Core user profile & preferences (personal context):\n" + "\n".join(lines)
+            except Exception:
+                logger.warning("Unable to load core profile", exc_info=True)
+
         state.conversation_messages = loaded.messages
         state.compacted_summary = loaded.compacted_summary
         state.usage.add(loaded.usage)
@@ -395,6 +404,7 @@ class HarnessRunner:
                 results = await self._execute_dual_retrieval(primary_query, user_msg, state.config.user_id, None)
 
             state.retrieval_results = results
+            best = max((float(r["similarity"]) for r in results), default=0.0)
             ret_ms = round((time.perf_counter() - ret_t0) * 1000.0, 2)
             yield await self._emit(
                 bus,
@@ -415,7 +425,7 @@ class HarnessRunner:
                     duration_ms=ret_ms,
                     metadata={
                         "count": len(results),
-                        "top_score": float(results[0]["similarity"]) if results else 0.0,
+                        "top_score": best,
                         "filters_applied": search_filters is not None and not relaxed_filters,
                         "filters_relaxed": relaxed_filters,
                     },
@@ -437,7 +447,6 @@ class HarnessRunner:
                 reason = "No memories were found. Try broader or more general user-side terms."
                 should_retry = True
             else:
-                best = float(results[0].get("similarity") or 0.0)
                 if best < state.config.min_rerank_score:
                     reason = (
                         f"Best reranker score was {best:.4f}, below threshold "
@@ -517,7 +526,9 @@ class HarnessRunner:
             retrieve_fn=self._retrieve_fn,
         )
         tools = registry.openai_tool_definitions()
-        instructions = AGENTIC_SYSTEM_PROMPT.format(compaction_block=self._compaction_block(state))
+        instructions = AGENTIC_SYSTEM_PROMPT.format(
+            compaction_block=self._compaction_block(state), profile_block=state.profile_block,
+        )
         input_items: list[dict[str, Any]] = list(self._ensure_user_message_in_history(state))
 
         final_text_from_loop: str | None = None
@@ -670,6 +681,7 @@ class HarnessRunner:
         memory_context = format_retrieval_results_for_prompt(state.retrieval_results)
         instructions = RESPONSE_SYSTEM_PROMPT.format(
             compaction_block=self._compaction_block(state),
+            profile_block=state.profile_block,
             memory_context=memory_context,
         )
         messages = self._ensure_user_message_in_history(state)

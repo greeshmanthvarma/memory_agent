@@ -10,6 +10,7 @@ from sqlalchemy.sql import func
 
 from app.db_models import (
     ConversationModel,
+    MemoryKind,
     MemoryModel,
     MemoryMutationQueueModel,
     MessageModel,
@@ -44,6 +45,25 @@ async def db_get_all_memories(user_id: uuid.UUID, db: AsyncSession) -> list[Memo
             MemoryModel.superseded_by_id.is_(None),
         )
         .order_by(MemoryModel.created_at.desc())
+    )
+    return list(result.scalars().all())
+
+
+async def db_get_core_profile_memories(
+    user_id: uuid.UUID, db: AsyncSession, limit: int = 8,
+) -> list[MemoryModel]:
+    now = datetime.now(timezone.utc)
+    result = await db.execute(
+        select(MemoryModel)
+        .where(
+            MemoryModel.user_id == user_id,
+            MemoryModel.superseded_by_id.is_(None),
+            MemoryModel.valid_from <= now,
+            or_(MemoryModel.valid_to.is_(None), MemoryModel.valid_to > now),
+            MemoryModel.kind.in_([MemoryKind.CORE, MemoryKind.PROCEDURAL]),
+        )
+        .order_by(MemoryModel.importance_score.desc(), MemoryModel.created_at.desc())
+        .limit(limit)
     )
     return list(result.scalars().all())
 
