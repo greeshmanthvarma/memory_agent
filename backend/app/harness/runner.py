@@ -79,6 +79,8 @@ def _summarize_retrieved(results: list[dict[str, Any]], max_items: int = 10) -> 
                 content=str(getattr(mem, "content", "")),
                 similarity=float(item.get("similarity", 0.0) or 0.0),
                 rrf_score=float(item.get("rrf_score", 0.0) or 0.0),
+                composite_score=item.get("composite_score"),
+                via_graph=bool(item.get("via_graph", False)),
                 memory_type=str(getattr(mem, "memory_type", "implicit")),
                 memory_category=getattr(mem, "memory_category", None),
                 tags=list(getattr(mem, "tags", []) or []),
@@ -377,7 +379,12 @@ class HarnessRunner:
                     step_name="query_analysis",
                     step_order=qa_order,
                     duration_ms=qa_ms,
-                    metadata={"intent": state.intent, "attempt": attempt},
+                    metadata={
+                        "intent": state.intent,
+                        "attempt": attempt,
+                        "retrieval_query": state.retrieval_query,
+                        "filters": state.filters.model_dump(exclude_defaults=True),
+                    },
                 ),
             )
 
@@ -471,7 +478,11 @@ class HarnessRunner:
                     step_name="retrieval_evaluation",
                     step_order=eval_order,
                     duration_ms=eval_ms,
-                    metadata={"retrying": can_retry_again, "retry_count": state.retry_count},
+                    metadata={
+                        "retrying": can_retry_again,
+                        "retry_count": state.retry_count,
+                        "reason": state.retry_feedback,
+                    },
                 ),
             )
 
@@ -630,7 +641,19 @@ class HarnessRunner:
                     step_name="agentic_step",
                     step_order=step_order,
                     duration_ms=step_ms,
-                    metadata={"tool_calls": len(turn.tool_calls), "done": False},
+                    metadata={
+                        "tool_calls": len(turn.tool_calls),
+                        "done": False,
+                        "tools": [
+                            {
+                                "tool_name": tc.name,
+                                "arguments": tc.arguments,
+                                "summary": output_text[:240],
+                                "result_count": len(retrieved),
+                            }
+                            for tc, (output_text, retrieved) in zip(turn.tool_calls, outputs)
+                        ],
+                    },
                 ),
             )
 

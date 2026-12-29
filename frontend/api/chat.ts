@@ -20,12 +20,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const base = backendUrl.replace(/\/$/, '')
-  const targetUrl = `${base}/api/chat/`
+  const reqUrl = req.url ?? ''
+  const query = reqUrl.includes('?') ? reqUrl.slice(reqUrl.indexOf('?')) : ''
+  // Forward the query (e.g. ?stream_format=sse) so the backend picks the same
+  // stream format in production as it does behind the Vite dev proxy.
+  const targetUrl = `${base}/api/chat/${query}`
 
   const headers: Record<string, string> = {
     'Content-Type': (req.headers['content-type'] as string) || 'application/json',
     Host: new URL(backendUrl).host,
   }
+  if (req.headers.accept) headers['Accept'] = req.headers.accept
   if (req.headers.cookie) headers['Cookie'] = req.headers.cookie as string
 
   let body: string
@@ -62,7 +67,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const contentType = response.headers.get('content-type') || 'text/plain'
     res.setHeader('Content-Type', contentType)
     res.setHeader('X-Proxied', '1')
-    res.setHeader('Cache-Control', 'no-cache')
+    res.setHeader('Cache-Control', 'no-cache, no-transform')
     res.setHeader('Connection', 'keep-alive')
     res.status(response.status)
 

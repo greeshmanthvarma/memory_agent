@@ -67,6 +67,143 @@ export interface MutationQueueItem {
   }
 }
 
+export type AgentMode = "pipeline" | "agentic"
+export type RunIntent = "personal" | "ambiguous" | "general_knowledge"
+
+export interface RetrievedMemorySummary {
+  id: string
+  content: string
+  similarity: number
+  rrf_score: number
+  composite_score?: number | null
+  via_graph?: boolean
+  memory_type: string
+  memory_category: string | null
+  tags: string[]
+}
+
+export interface QueryFilters {
+  time_range?: "today" | "last_week" | "last_month" | "last_year" | "all"
+  memory_category?: MemoryCategory
+  memory_type?: MemoryType
+  kind?: MemoryKind
+  tags?: string[]
+}
+
+export interface RunToolCall {
+  tool_name: string
+  arguments: Record<string, unknown>
+  summary: string
+  result_count: number
+}
+
+/** Known keys written by the harness; every step only sets the ones it owns. */
+export interface AgentRunStepMetadata {
+  // load_context
+  messages_loaded?: number
+  compacted?: boolean
+  // query_analysis
+  intent?: RunIntent
+  attempt?: number
+  retrieval_query?: string | null
+  filters?: QueryFilters
+  // retrieve_memories
+  count?: number
+  top_score?: number
+  filters_applied?: boolean
+  filters_relaxed?: boolean
+  // retrieval_evaluation
+  retrying?: boolean
+  retry_count?: number
+  reason?: string | null
+  // agentic_step
+  tool_calls?: number
+  tools?: RunToolCall[]
+}
+
+export interface AgentRunStep {
+  id: string
+  step_name: string
+  step_order: number
+  started_at: string
+  duration_ms: number
+  metadata: AgentRunStepMetadata
+}
+
+export interface AgentRun {
+  id: string
+  conversation_id: string | null
+  mode: AgentMode
+  intent: RunIntent | null
+  retrieval_query: string | null
+  retry_count: number
+  retrieved_memories: RetrievedMemorySummary[]
+  total_ms: number | null
+  ttft_ms: number | null
+  input_tokens: number | null
+  output_tokens: number | null
+  cost_usd: number | null
+  created_at: string
+  steps: AgentRunStep[]
+}
+
+interface RunEventBase {
+  run_id: string
+  timestamp: string
+}
+
+/** Mirrors the RunEvent union in backend/app/harness/types.py. */
+export type RunEvent = RunEventBase &
+  (
+    | { event: "run_started"; mode: AgentMode; conversation_id: string }
+    | { event: "step_started"; step_name: string; step_order: number }
+    | {
+        event: "step_finished"
+        step_name: string
+        step_order: number
+        duration_ms: number
+        metadata: AgentRunStepMetadata
+      }
+    | {
+        event: "intent_classified"
+        intent: RunIntent
+        retrieval_query: string | null
+        filters: QueryFilters
+        attempt: number
+      }
+    | {
+        event: "memories_retrieved"
+        query: string
+        attempt: number
+        count: number
+        memories: RetrievedMemorySummary[]
+      }
+    | { event: "retry_triggered"; retry_count: number; reason: string; previous_query: string | null }
+    | { event: "tool_called"; tool_name: string; arguments: Record<string, unknown>; step: number }
+    | { event: "tool_result"; tool_name: string; summary: string; result_count: number; step: number }
+    | {
+        event: "compaction_triggered"
+        messages_compacted: number
+        tokens_before: number
+        tokens_after: number
+      }
+    | { event: "token_delta"; delta: string }
+    | {
+        event: "run_completed"
+        mode: AgentMode
+        intent: RunIntent | null
+        retrieval_query: string | null
+        retry_count: number
+        total_ms: number
+        ttft_ms: number | null
+        input_tokens: number
+        output_tokens: number
+        cost_usd: number
+        retrieved_memories: RetrievedMemorySummary[]
+      }
+    | { event: "run_error"; error: string }
+  )
+
 export interface ApiError {
   detail: string | Array<{ msg: string }>
 }

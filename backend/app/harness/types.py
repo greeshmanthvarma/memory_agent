@@ -154,6 +154,8 @@ class RetrievedMemorySummary(BaseModel):
     content: str
     similarity: float
     rrf_score: float = 0.0
+    composite_score: float | None = None
+    via_graph: bool = False
     memory_type: str = "implicit"
     memory_category: str | None = None
     tags: list[str] = Field(default_factory=list)

@@ -20,7 +20,7 @@ from app.db_models import (
     MessageRole,
 )
 from app.harness.context import load_and_manage_context
-from app.harness.runner import HarnessRunner
+from app.harness.runner import HarnessRunner, _summarize_retrieved
 from app.harness.tools import MemoryToolRegistry, translate_query_filters
 from app.harness.types import (
     CompactionTriggeredEvent,
@@ -31,6 +31,7 @@ from app.harness.types import (
     RetryTriggeredEvent,
     RunCompletedEvent,
     RunConfig,
+    StepFinishedEvent,
     StructuredQueryFilters,
     TokenDeltaEvent,
     ToolCall,
@@ -272,6 +273,12 @@ async def test_pipeline_retries_on_low_score_and_caps_at_max_retries():
     # Attempt 1 forced fallback to user_message because model repeated "same query"
     assert intents[1].retrieval_query == "where do I live?"
 
+    # Step spans carry enough detail to rebuild the X-Ray after a page refresh
+    evaluations = [e for e in events if isinstance(e, StepFinishedEvent) and e.step_name == "retrieval_evaluation"]
+    assert [bool(e.metadata["reason"]) for e in evaluations] == [True, True, False]
+    analyses = [e for e in events if isinstance(e, StepFinishedEvent) and e.step_name == "query_analysis"]
+    assert analyses[1].metadata["retrieval_query"] == "where do I live?"
+
 
 async def test_pipeline_respects_cancellation_cleanly():
     provider = FakeProvider(
@@ -342,6 +349,21 @@ async def test_agentic_mode_runs_parallel_tool_calls_and_responds():
     assert len(tool_results) == 2
     assert len(state_out["turn_state"].retrieval_results) == 2
     assert "Marufuku" in state_out["turn_state"].assistant_response
+
+    first_step = [e for e in events if isinstance(e, StepFinishedEvent) and e.step_name == "agentic_step"][0]
+    assert [t["arguments"]["query"] for t in first_step.metadata["tools"]] == ["user location", "diet food"]
+    assert all(t["result_count"] == 1 for t in first_step.metadata["tools"])
+
+
+def test_retrieved_summary_preserves_graph_provenance():
+    direct, neighbor = _make_fake_memory("Lives in San Francisco"), _make_fake_memory("Works at Meridian Labs")
+    summaries = _summarize_retrieved(
+        [
+            {"memory": direct, "similarity": 0.9, "composite_score": 0.8},
+            {"memory": neighbor, "similarity": 0.0, "composite_score": 0.52, "via_graph": True},
+        ]
+    )
+    assert [(m.via_graph, m.composite_score) for m in summaries] == [(False, 0.8), (True, 0.52)]
 
 
 # ---------------------------------------------------------------------------
