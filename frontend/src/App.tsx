@@ -3,6 +3,7 @@ import { ThemeProvider } from '@/ThemeContext'
 import Layout from '@/components/Layout'
 import MemorySpaceLayout from '@/components/MemorySpaceLayout'
 import ChatPage from '@/pages/ChatPage'
+import IntegrationsPage from '@/pages/IntegrationsPage'
 import MetricsPage from '@/pages/MetricsPage'
 import MemorySpacePage from '@/pages/MemorySpacePage'
 import { AuthProvider } from '@/AuthContext'
@@ -27,6 +28,7 @@ export default function App() {
               <Route path="chat" element={<ChatPage />} />
               <Route path="chat/:conversationId" element={<ChatPage />} />
               <Route path="metrics" element={<MetricsPage />} />
+              <Route path="integrations" element={<IntegrationsPage />} />
               <Route index element={<Navigate to="/app/chat" replace />} />
             </Route>
             <Route path="/app/memories" element={<MemorySpaceLayout><MemorySpacePage /></MemorySpaceLayout>} />
