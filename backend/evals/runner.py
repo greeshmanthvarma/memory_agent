@@ -71,6 +71,7 @@ from app.services.graph_service import (  # noqa: E402
     GraphExtractionOutput,
     upsert_memory_graph,
 )
+from app.services.memory_file_service import compile_working_memory_index  # noqa: E402
 from app.services.memory_service import db_memory_to_memory, get_memory_by_query  # noqa: E402
 from app.services.scoring_service import compute_composite_score  # noqa: E402
 from app.services.search_service import (  # noqa: E402
@@ -340,6 +341,7 @@ async def run_retrieval_ablations(
     query_vectors = await embed_batch_fn([q.query for q in retrieval_queries])
 
     configs = [
+        "markdown_working_only",
         "dense_only",
         "lexical_only",
         "hybrid_rrf",
@@ -364,7 +366,15 @@ async def run_retrieval_ablations(
                 superseded_ids = [str(key_to_id[key]) for key in q.superseded_keys]
 
                 t0 = time.perf_counter()
-                if cfg_name == "dense_only":
+                if cfg_name == "markdown_working_only":
+                    # Tier-1 compiled MEMORY.md only (no Tier-2 vector/BM25/graph search)
+                    working_md = await compile_working_memory_index(uid, db)
+                    retrieved_ids = [
+                        str(key_to_id[m.key])
+                        for m in BENCH_MEMORIES
+                        if m.content in working_md
+                    ]
+                elif cfg_name == "dense_only":
                     retrieved_ids = await _dense_only_search(qvec, uid, db, limit=10, filters=filters)
                 elif cfg_name == "lexical_only":
                     retrieved_ids = await _lexical_only_search(q.query, uid, db, limit=10, filters=filters)
