@@ -54,7 +54,6 @@ from app.harness.types import (
     TurnState,
     UsageStats,
 )
-from app.services.db_service import db_get_core_profile_memories
 from app.services.embedding_service import embed_text
 from app.services.search_service import SearchFilters
 
@@ -261,12 +260,16 @@ class HarnessRunner:
             )
 
             try:
-                profile = await db_get_core_profile_memories(state.config.user_id, db)
-                if profile:
-                    lines = ["- " + " ".join(m.content.split())[:300] for m in profile]
-                    state.profile_block = "Core user profile & preferences (personal context):\n" + "\n".join(lines)
+                from app.services.memory_file_service import compile_working_memory_index
+
+                working_md = await compile_working_memory_index(state.config.user_id, db)
+                if working_md:
+                    state.profile_block = (
+                        "Core user profile & preferences (compiled working memory — MEMORY.md):\n"
+                        + working_md
+                    )
             except Exception:
-                logger.warning("Unable to load core profile", exc_info=True)
+                logger.warning("Unable to compile working memory index", exc_info=True)
 
         state.conversation_messages = loaded.messages
         state.compacted_summary = loaded.compacted_summary

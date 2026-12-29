@@ -18,6 +18,7 @@ from app.routers.apiKeyRoutes import api_key_router
 from app.routers.authRoutes import auth_router
 from app.routers.chatRoutes import chat_router
 from app.routers.mcpRoutes import mcp_router
+from app.routers.memoryFileRoutes import memory_file_router
 from app.routers.memoryRoutes import memory_router
 from app.routers.portabilityRoutes import portability_router
 from app.services.db_service import db_reap_stale_mutation_jobs
@@ -55,9 +56,10 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     )
 
 
-# Register portability_router before memory_router so static /export & /import
-# routes take priority over /api/memory/{memory_id}.
+# Register static /api/memory/* routers before memory_router so /export, /import,
+# and /files take priority over /api/memory/{memory_id}.
 app.include_router(portability_router)
+app.include_router(memory_file_router)
 app.include_router(memory_router)
 app.include_router(auth_router)
 app.include_router(chat_router)

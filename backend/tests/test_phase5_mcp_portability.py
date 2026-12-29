@@ -142,7 +142,15 @@ async def test_mcp_server_tools_resources_and_scope_enforcement(db_session, test
         # Tools list
         tools_res = await client.post("/mcp", headers=rw_headers, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tool_names = {t["name"] for t in tools_res.json()["result"]["tools"]}
-        assert {"recall_memories", "remember_fact", "update_memory", "get_memory_history", "list_recent_memories", "get_memory_graph"} == tool_names
+        assert {
+            "recall_memories",
+            "remember_fact",
+            "update_memory",
+            "get_memory_history",
+            "list_recent_memories",
+            "get_memory_graph",
+            "read_memory_file",
+        } == tool_names
 
         # Read-only key cannot call write tool remember_fact
         forbidden = await client.post(
@@ -247,7 +255,13 @@ async def test_mcp_server_tools_resources_and_scope_enforcement(db_session, test
         # resources/list + resources/read (memory://profile & memory://recent)
         rlist = await client.post("/mcp", headers=ro_headers, json={"jsonrpc": "2.0", "id": 9, "method": "resources/list"})
         uris = {r["uri"] for r in rlist.json()["result"]["resources"]}
-        assert uris == {"memory://profile", "memory://recent"}
+        assert uris == {
+            "memory://profile",
+            "memory://recent",
+            "memory://files/MEMORY.md",
+            "memory://files/USER.md",
+            "memory://files/STYLE.md",
+        }
 
         prof = await client.post(
             "/mcp",

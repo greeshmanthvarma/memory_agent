@@ -142,6 +142,25 @@ class MemoryToolRegistry:
                     "additionalProperties": False,
                 },
             },
+            {
+                "type": "function",
+                "name": "read_memory_file",
+                "description": (
+                    "Read a compiled Markdown memory file listed in MEMORY.md "
+                    "(e.g. 'USER.md', 'STYLE.md', 'RECENT.md', or 'topics/<slug>.md') for cohesive topic context."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Virtual file path such as 'topics/food.md' or 'RECENT.md'.",
+                        }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": False,
+                },
+            },
         ]
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
@@ -198,5 +217,16 @@ class MemoryToolRegistry:
                 for v in versions
             ]
             return "Version history (oldest -> newest):\n" + "\n".join(lines), converted
+
+        if name == "read_memory_file":
+            raw_path = str(arguments.get("path") or "").strip()
+            from app.services.memory_file_service import get_memory_file
+
+            async with self._session_factory() as db:
+                try:
+                    doc = await get_memory_file(self._user_id, raw_path, db)
+                except ValueError as exc:
+                    return str(exc), []
+            return doc["content"], []
 
         return f"Unknown tool: {name}", []

@@ -27,6 +27,7 @@ from app.services.db_service import (
 )
 from app.services.embedding_service import embed_text
 from app.services.graph_service import get_user_memory_graph
+from app.services.memory_file_service import get_memory_file, list_memory_files
 from app.services.memory_service import (
     create_memory,
     db_memory_to_memory,
@@ -50,6 +51,7 @@ TOOL_SCOPES: dict[str, str] = {
     "get_memory_history": "memory:read",
     "list_recent_memories": "memory:read",
     "get_memory_graph": "memory:read",
+    "read_memory_file": "memory:read",
 }
 
 MCP_TOOLS: list[dict[str, Any]] = [
@@ -145,6 +147,24 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "read_memory_file",
+        "description": (
+            "Read a compiled Markdown memory file ('MEMORY.md', 'USER.md', 'STYLE.md', 'RECENT.md', "
+            "or 'topics/<slug>.md') or pass path='*' to list all available files."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Virtual file path (e.g. 'MEMORY.md', 'topics/career.md', or '*' to list files).",
+                },
+            },
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 MCP_RESOURCES: list[dict[str, Any]] = [
@@ -159,6 +179,24 @@ MCP_RESOURCES: list[dict[str, Any]] = [
         "name": "Recent Active Memories",
         "description": "The 20 most recently created active memories in JSON format.",
         "mimeType": "application/json",
+    },
+    {
+        "uri": "memory://files/MEMORY.md",
+        "name": "MEMORY.md (Working Memory Index)",
+        "description": "Token-budgeted working memory index covering core identity, style, topic files, and recent highlights.",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uri": "memory://files/USER.md",
+        "name": "USER.md (Core Identity)",
+        "description": "Compiled Markdown of active core identity memories.",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uri": "memory://files/STYLE.md",
+        "name": "STYLE.md (Procedural Preferences)",
+        "description": "Compiled Markdown of active procedural communication and workflow preferences.",
+        "mimeType": "text/markdown",
     },
 ]
 
@@ -373,6 +411,20 @@ async def _dispatch_tool(
         )
         return _tool_result(summary, graph), None
 
+    if name == "read_memory_file":
+        raw_path = str(args.get("path") or "").strip()
+        if not raw_path:
+            return None, (-32602, "Parameter 'path' is required")
+        if raw_path == "*":
+            files = await list_memory_files(user.id, db)
+            lines = [f"- `{f['path']}` ({f['memory_count']} memories, {f['token_count']} tokens)" for f in files]
+            return _tool_result("\n".join(lines), {"files": files}), None
+        try:
+            doc = await get_memory_file(user.id, raw_path, db)
+        except ValueError as exc:
+            return _tool_result(str(exc), is_error=True), None
+        return _tool_result(doc["content"], doc), None
+
     return None, (-32602, f"Unknown tool: {name}")
 
 
@@ -422,6 +474,18 @@ async def _read_resource(
         return {
             "contents": [
                 {"uri": uri, "mimeType": "application/json", "text": json.dumps(serialized, indent=2)}
+            ]
+        }, None
+
+    if uri.startswith("memory://files/"):
+        file_path = uri[len("memory://files/") :]
+        try:
+            doc = await get_memory_file(user.id, file_path, db)
+        except ValueError as exc:
+            return None, (-32602, str(exc))
+        return {
+            "contents": [
+                {"uri": uri, "mimeType": "text/markdown", "text": doc["content"]}
             ]
         }, None
 

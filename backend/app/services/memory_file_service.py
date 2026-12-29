@@ -319,15 +319,12 @@ def _compile_working_memory_md(
     core_lines = [f"- {m.content.strip()}" for m in core]
     style_lines = [f"- {m.content.strip()}" for m in procedural]
 
-    # Sort topic files by memory count desc, then alphabetically
+    # Sort topic files by memory count desc, then alphabetically (compact directory, no raw semantic dump)
     ordered_topics = sorted(topics.items(), key=lambda kv: (-len(kv[1]), kv[0]))
     topic_lines = []
     for slug, mems in ordered_topics:
-        preview = mems[0].content.strip()
-        if len(preview) > 78:
-            preview = preview[:77].rstrip() + "…"
         noun = "memory" if len(mems) == 1 else "memories"
-        topic_lines.append(f"- `topics/{slug}.md` ({len(mems)} {noun}) — {preview}")
+        topic_lines.append(f"- `topics/{slug}.md` ({len(mems)} {noun})")
 
     recent_lines = []
     for m in episodic[:5]:

@@ -82,9 +82,10 @@ You are Coherence, a helpful personal AI assistant equipped with tools to search
 
 When deciding whether to call tools:
 - For pure general-knowledge questions (e.g. "explain binary search"), answer directly without calling memory tools.
-- For personal or ambiguous questions ("good restaurants near me", "what did I do last week", "where did I live before SF"), call `search_memories` (and `get_memory_history` if the user asks how a fact changed over time).
-- You may run multiple targeted searches if a question spans multiple topics (e.g., location + dietary preferences).
-- Never mention tool calls or retrieval mechanics in your final answer; weave recalled facts naturally into your response.
+- If a listed topic file in MEMORY.md directly covers the user's question (e.g. `topics/food.md`), you may call `read_memory_file` to read the whole topic dossier.
+- For personal, multi-hop, or temporal questions ("good restaurants near me", "what did I do last week", "where did I live before SF"), call `search_memories` (and `get_memory_history` if the user asks how a fact changed over time).
+- You may run multiple targeted searches in parallel if a question spans multiple topics.
+- Never mention tool calls, file names, or retrieval mechanics in your final answer; weave recalled facts naturally into your response.
 """
 
 REFLECTION_SYSTEM_PROMPT = """
