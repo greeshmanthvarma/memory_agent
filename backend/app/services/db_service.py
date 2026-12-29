@@ -38,11 +38,17 @@ async def db_create_memory(memory: MemoryModel, db: AsyncSession, commit: bool =
 
 
 async def db_get_all_memories(user_id: uuid.UUID, db: AsyncSession) -> list[MemoryModel]:
+    now = datetime.now(timezone.utc)
     result = await db.execute(
         select(MemoryModel)
         .where(
             MemoryModel.user_id == user_id,
             MemoryModel.superseded_by_id.is_(None),
+            or_(
+                MemoryModel.kind == MemoryKind.EPISODIC,
+                MemoryModel.valid_to.is_(None),
+                MemoryModel.valid_to > now,
+            ),
         )
         .order_by(MemoryModel.created_at.desc())
     )
@@ -149,11 +155,17 @@ async def db_get_memory_by_content(
     user_id: uuid.UUID,
     db: AsyncSession,
 ) -> MemoryModel | None:
+    now = datetime.now(timezone.utc)
     result = await db.execute(
         select(MemoryModel).where(
             MemoryModel.content == content,
             MemoryModel.user_id == user_id,
             MemoryModel.superseded_by_id.is_(None),
+            or_(
+                MemoryModel.kind == MemoryKind.EPISODIC,
+                MemoryModel.valid_to.is_(None),
+                MemoryModel.valid_to > now,
+            ),
         ).limit(1)  # Separate events can legitimately have identical text.
     )
     return result.scalar_one_or_none()
