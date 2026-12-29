@@ -12,6 +12,7 @@ from app.database import get_db
 from app.db_models import MemoryMutationQueueModel, UserModel
 from app.middleware.auth import get_current_user
 from app.models import Memory, MemoryCreate, MemoryMutationQueue, MemoryUpdate
+from app.services.consolidation_service import consolidate_episodic_memories
 from app.services.db_service import (
     db_get_all_memories as db_get_all_memories_service,
     db_get_memory_by_id as db_get_memory_by_id_service,
@@ -156,6 +157,14 @@ async def get_memory_graph(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await get_user_memory_graph(user.id, db)
+
+
+@memory_router.post("/consolidate")
+async def consolidate_memories(
+    user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    return await consolidate_episodic_memories(user.id, db)
 
 
 @memory_router.get("/{memory_id}/history")

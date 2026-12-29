@@ -154,7 +154,7 @@ async def db_get_memory_by_content(
             MemoryModel.content == content,
             MemoryModel.user_id == user_id,
             MemoryModel.superseded_by_id.is_(None),
-        )
+        ).limit(1)  # Separate events can legitimately have identical text.
     )
     return result.scalar_one_or_none()
 

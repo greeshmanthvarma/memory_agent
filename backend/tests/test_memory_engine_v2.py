@@ -22,6 +22,11 @@ from app.middleware.auth import get_current_user
 from app.models import MemoryCreate
 from app.routers.memoryRoutes import memory_router
 from app.services import llm_service
+from app.services.consolidation_service import (
+    ConsolidatedPattern,
+    ConsolidationOutput,
+    consolidate_episodic_memories,
+)
 from app.services.contradiction_service import (
     ContradictionCheckOutput,
     detect_contradictions,
@@ -365,3 +370,96 @@ async def test_graph_static_route(memory_api):
     response = await memory_api.get("/api/memory/graph")
     assert response.status_code == 200
     assert response.json()["stats"] == {"memories": 0, "active_memories": 0, "entities": 0, "edges": 0}
+
+
+async def test_consolidation_threshold_avoids_provider_and_embeddings():
+    rows = Mock()
+    rows.mappings.return_value = [{"id": uuid7()}, {"id": uuid7()}]
+    db = AsyncMock()
+    db.execute.return_value = rows
+    provider, embed = AsyncMock(), AsyncMock()
+    report = await consolidate_episodic_memories(uuid7(), db, provider, embed)
+    assert report == {
+        "events_scanned": 2,
+        "patterns_created": 0,
+        "created_memories": [],
+        "skipped_duplicates": 0,
+    }
+    provider.parse_structured.assert_not_awaited()
+    embed.assert_not_awaited()
+
+
+async def test_consolidate_static_route(memory_api):
+    response = await memory_api.post("/api/memory/consolidate")
+    assert response.status_code == 200
+    assert response.json()["events_scanned"] == 0
+
+
+async def test_consolidation_preserves_events_and_deduplicates_patterns(db_session, test_user):
+    uid = test_user.id
+    events = []
+    for i in range(3):
+        event = MemoryCreate(
+            content=f"Ran at sunrise on day {i}",
+            kind="episodic" if i else "semantic",
+            memory_category="event" if i != 1 else "fact",
+        )
+        result = await create_memory(event, make_unit_vector(i), uid, db_session)
+        events.append(result["memory"])
+    await create_memory(
+        MemoryCreate(
+            content="Old event", memory_category="event", valid_from=datetime.now(UTC) - timedelta(days=100)
+        ),
+        make_unit_vector(4),
+        uid,
+        db_session,
+    )
+    pattern = ConsolidatedPattern(
+        content="Regularly runs at sunrise",
+        memory_category="fact",
+        kind="semantic",
+        tags=["running"],
+        importance_score=7,
+        source_event_ids=[str(event.id) for event in events],
+        reasoning="Recurring early runs",
+    )
+    provider = AsyncMock()
+    provider.parse_structured.return_value = (
+        ConsolidationOutput(
+            patterns=[
+                pattern,
+                pattern.model_copy(update={"source_event_ids": [str(uuid7()), str(events[0].id)]}),
+            ]
+        ),
+        None,
+    )
+    embed = AsyncMock(return_value=make_unit_vector(0))
+    report = await consolidate_episodic_memories(uid, db_session, provider, embed)
+    assert report["events_scanned"] == 3
+    assert report["patterns_created"] == 1 and report["skipped_duplicates"] == 0
+    (created,) = report["created_memories"]
+    assert created["content"] == pattern.content and created["tags"] == pattern.tags
+    assert created["importance_score"] == 7 and created["memory_type"] == "implicit"
+    assert created["kind"] == "semantic"
+    assert provider.parse_structured.call_args.kwargs["response_model"] is ConsolidationOutput
+    for content in [pattern.content, "Frequently goes running at dawn"]:
+        provider.parse_structured.return_value = (
+            ConsolidationOutput(
+                patterns=[
+                    pattern.model_copy(update={"content": content}),
+                ]
+            ),
+            None,
+        )
+        repeated = await consolidate_episodic_memories(uid, db_session, provider, embed)
+        assert repeated == {
+            "events_scanned": 3,
+            "patterns_created": 0,
+            "created_memories": [],
+            "skipped_duplicates": 1,
+        }
+    db_session.expire_all()
+    for event in events:
+        row = await db_session.get(MemoryModel, event.id)
+        assert row.content == event.content
+        assert row.superseded_by_id is row.superseded_at is row.valid_to is None
