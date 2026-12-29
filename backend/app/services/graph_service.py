@@ -158,11 +158,20 @@ _WALK = (
         UNION ALL
         SELECT memory_id, object_id, subject_id, predicate FROM active
     ), frontier(entity_id, depth) AS (
-        SELECT src, 0 FROM links WHERE memory_id = ANY(CAST(:seeds AS uuid[]))
+        -- Prune the "User" ego hub so traversal follows specific people/places/orgs
+        -- rather than fanning out across every unrelated memory owned by the user.
+        SELECT l.src, 0
+        FROM links l
+        JOIN entities e ON e.id = l.src AND e.user_id = :owner
+        WHERE l.memory_id = ANY(CAST(:seeds AS uuid[]))
+          AND lower(e.canonical_name) <> 'user'
         UNION
-        SELECT l.dst, f.depth + 1 FROM frontier f
+        SELECT l.dst, f.depth + 1
+        FROM frontier f
         JOIN links l ON l.src = f.entity_id
+        JOIN entities e ON e.id = l.dst AND e.user_id = :owner
         WHERE f.depth + 1 < :hops
+          AND lower(e.canonical_name) <> 'user'
     )
     SELECT DISTINCT ON (l.memory_id) l.memory_id, f.depth + 1 AS hop_distance,
            l.predicate, l.src AS entity_id, ent.canonical_name AS entity_name

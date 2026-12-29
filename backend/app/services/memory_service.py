@@ -194,22 +194,40 @@ async def get_memory_by_query(
     ]
 
     memories.sort(key=lambda x: x["composite_score"], reverse=True)
-    if include_graph_expansion:
+    if include_graph_expansion and memories:
+        # Seed from the top high-relevance direct matches (fallback to #1 match)
+        seed_ids = [item["memory"].id for item in memories[:2] if item["similarity"] >= 0.15] or [
+            memories[0]["memory"].id
+        ]
+        by_id = {item["memory"].id: item for item in memories}
         neighbors = await expand_memories_via_graph(
-            [item["memory"].id for item in memories], user_id, db, filters=filters,
+            seed_ids, user_id, db, filters=filters,
         )
+        top_score = memories[0]["composite_score"]
         for neighbor in neighbors:
-            score = memories[0]["composite_score"] * 0.65 ** neighbor["hop_distance"]
-            memories.append({
-                **neighbor,
-                "memory": db_memory_to_memory(neighbor["memory"]),
-                "via_graph": True,
-                "graph_score": score,
-                "composite_score": score,
-                # Graph neighbors have no raw reranker score.
-                "similarity": 0.0,
-                "rrf_score": 0.0,
-            })
+            score = top_score * (0.72 ** neighbor["hop_distance"])
+            neighbor_mem = db_memory_to_memory(neighbor["memory"])
+            existing = by_id.get(neighbor_mem.id)
+            if existing is not None:
+                if score > existing["composite_score"]:
+                    existing["composite_score"] = score
+                existing["via_graph"] = True
+                existing["graph_score"] = score
+                existing["hop_distance"] = neighbor["hop_distance"]
+            else:
+                entry = {
+                    **neighbor,
+                    "memory": neighbor_mem,
+                    "via_graph": True,
+                    "graph_score": score,
+                    "composite_score": score,
+                    # Graph neighbors have no raw reranker score.
+                    "similarity": 0.0,
+                    "rrf_score": 0.0,
+                }
+                memories.append(entry)
+                by_id[neighbor_mem.id] = entry
+        memories.sort(key=lambda x: x["composite_score"], reverse=True)
 
     if touch_accessed:
         try:
