@@ -62,38 +62,38 @@ const PIPELINE_STEPS = [
   {
     icon: MessageSquare,
     title: 'Message received',
-    short: 'Your message enters the LangGraph pipeline.',
-    detail: 'A LangGraph state graph orchestrates every step, from intent classification through retrieval, evaluation, and response generation, as a single coordinated run.',
+    short: 'Your message enters the custom async harness.',
+    detail: 'A typed async harness loads working memory (MEMORY.md), manages conversation compaction, and routes turns through either Pipeline mode or an Agentic tool-calling loop.',
   },
   {
     icon: BrainCog,
     title: 'Query analysis',
-    short: 'Intent is classified and a retrieval query is formed.',
-    detail: 'GPT-6 Luna classifies intent as personal, ambiguous, or general knowledge and produces a retrieval query via structured output. General-knowledge messages skip straight to response.',
+    short: 'Intent, query, and filters are extracted.',
+    detail: 'GPT-6 Luna classifies intent as personal, ambiguous, or general knowledge and extracts structured time, category, and tag filters. General-knowledge turns skip straight to response.',
   },
   {
     icon: Search,
-    title: 'Memory retrieval',
-    short: 'Relevant memories are found via hybrid search.',
-    detail: 'Two Qdrant prefetch queries, dense (text-embedding-3-small) and sparse (BM25), are fused with Reciprocal Rank Fusion, then reranked by a Jina cross-encoder for precision.',
+    title: 'Hybrid & graph recall',
+    short: 'Dense, BM25, reranking, and 2-hop graph search.',
+    detail: 'PostgreSQL pgvector (HALFVEC HNSW) and BM25/FTS are fused in one SQL RRF query, reranked by a Jina cross-encoder, scored by decay & importance, and expanded across a 2-hop temporal knowledge graph.',
   },
   {
     icon: ScanSearch,
     title: 'Retrieval evaluation',
     short: 'Results are scored. Low quality triggers a retry.',
-    detail: 'The top reranker score is checked against a relevance threshold. If it\'s too low or nothing was found, the graph loops back to query analysis with feedback for a rephrased query, up to 2 retries.',
+    detail: 'The top reranker score is checked against a relevance threshold. Low scores or empty results loop back to query analysis with retry feedback for up to 2 attempts.',
   },
   {
     icon: Reply,
-    title: 'Response generation',
-    short: 'AI responds with context from your memories.',
-    detail: 'Retrieved memories are injected into the system prompt with temporal context. The model streams a personalized response, so tokens appear as they\'re generated.',
+    title: 'Streamed response',
+    short: 'Tokens and Pipeline X-Ray stream over SSE.',
+    detail: 'Recalled memories and pinned core context personalize the streamed response while Server-Sent Events expose every step, latency span, and clickable memory citation live in chat.',
   },
   {
     icon: Sparkles,
     title: 'Async reflection',
-    short: 'Memories are updated in the background.',
-    detail: 'After the response is returned, a background reflection model decides to create, update, merge, or skip a memory mutation. The job is enqueued and a worker applies it to PostgreSQL and Qdrant without blocking the chat.',
+    short: 'Memories and entities evolve in the background.',
+    detail: 'After every turn, multi-action reflection enqueues atomic create, update, or merge jobs, resolves contradictions with reversible validity windows, and updates the knowledge graph in Postgres.',
     async: true,
   },
 ]
@@ -646,7 +646,7 @@ export default function LandingPage() {
       </section>
       <footer className="w-full border-t border-border py-8 mt-16 relative z-10">
         <div className="w-full max-w-7xl mx-auto px-4 flex flex-col items-center gap-2 text-center">
-          <p className="text-sm text-muted-foreground">Built with React · FastAPI · LangGraph · PostgreSQL · Qdrant · OpenAI</p>
+          <p className="text-sm text-muted-foreground">Built with React · FastAPI · PostgreSQL + pgvector · OpenAI · MCP</p>
           <p className="text-xs text-muted-foreground/60">© {new Date().getFullYear()} Greeshmanth Varma · Portfolio project</p>
         </div>
       </footer>
