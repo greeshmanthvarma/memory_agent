@@ -10,6 +10,7 @@ from app.harness.provider import (
     estimate_cost_usd,
     get_default_provider,
 )
+from app.harness.runner import HarnessRunner
 from app.harness.tools import MemoryToolRegistry, translate_query_filters
 from app.harness.types import (
     AgentMode,
@@ -44,6 +45,7 @@ __all__ = [
     "CompactionTriggeredEvent",
     "DEFAULT_MODEL",
     "EventBus",
+    "HarnessRunner",
     "IntentClassifiedEvent",
     "LLMProvider",
     "LoadedContext",
