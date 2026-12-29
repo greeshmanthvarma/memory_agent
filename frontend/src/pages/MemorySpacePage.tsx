@@ -4,12 +4,13 @@ import { toast } from 'sonner'
 import MemoryBubblesGrid from '@/components/memory/MemoryBubblesGrid'
 import MemoryGraphView from '@/components/memory/MemoryGraphView'
 import MemoryList from '@/components/memory/MemoryList'
+import MemoryMarkdownView from '@/components/memory/MemoryMarkdownView'
 import MemoryDialog from '@/components/memory/MemoryDialog'
 import MemoryToolbar from '@/components/memory/MemoryToolbar'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { ArrowLeftIcon, Bubbles, LayoutGrid, Loader2, Sparkles, Waypoints } from 'lucide-react'
+import { ArrowLeftIcon, Bubbles, FileText, LayoutGrid, Loader2, Sparkles, Waypoints } from 'lucide-react'
 import ThemeToggle from '@/components/ThemeToggle'
 import { useNavigate } from 'react-router-dom'
 import { matchesFilters, NO_FILTERS, rankTags, type MemoryFilters } from '@/lib/memories'
@@ -17,12 +18,13 @@ import { useMemoryInspector } from '@/hooks/use-memory-inspector'
 import { pluralize } from '@/lib/utils'
 import type { ConsolidationReport, Memory, MemoryMatch } from '@/types'
 
-type ViewMode = 'bubbles' | 'list' | 'graph'
+type ViewMode = 'bubbles' | 'list' | 'graph' | 'markdown'
 
 const VIEW_OPTIONS = [
   { value: 'bubbles', label: 'Bubbles', icon: Bubbles },
   { value: 'list', label: 'List', icon: LayoutGrid },
   { value: 'graph', label: 'Graph', icon: Waypoints },
+  { value: 'markdown', label: 'Markdown', icon: FileText },
 ]
 
 interface SearchState {
@@ -188,9 +190,11 @@ export default function MemorySpacePage() {
             <p className="text-sm text-muted-foreground">Loading memories...</p>
           </div>
         </div>
+      ) : view === 'markdown' ? (
+        <MemoryMarkdownView refreshKey={graphRefreshKey} onSynced={refreshAfterChange} />
       ) : memories.length === 0 ? (
         <div className="flex items-center justify-center h-64">
-          <p className="text-muted-foreground">No memories yet. Log a memory or start chatting to create memories!</p>
+          <p className="text-muted-foreground">No memories yet. Log a memory, switch to Markdown, or start chatting to create memories!</p>
         </div>
       ) : view === 'graph' ? (
         <MemoryGraphView onMemoryClick={handleGraphMemoryClick} refreshKey={graphRefreshKey} />
