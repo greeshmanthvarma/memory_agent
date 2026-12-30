@@ -678,14 +678,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run Coherence v2 evaluation & ablation suite")
     parser.add_argument("--live", action="store_true", help="Use live OpenAI + Jina APIs instead of deterministic offline vectors")
     parser.add_argument("--no-rerank", action="store_true", help="Disable remote Jina reranker to measure pure Postgres pgvector + BM25 + graph")
-    parser.add_argument("--suite", choices=("v1", "v2"), default="v1", help="Benchmark suite: v1 (27 mem/25 q) or v2 (410 mem/100 q stress suite)")
-    parser.add_argument("--distractors", type=int, default=300, help="Number of hard distractor memories for --suite v2 (default: 300)")
+    parser.add_argument(
+        "--suite", choices=("golden", "stress", "v1", "v2"), default="golden",
+        help="Choose the golden suite (27 memories, 25 queries) or the stress suite (410 memories, 100 queries).",
+    )
+    parser.add_argument("--distractors", type=int, default=300, help="Number of hard distractor memories for the stress suite (default: 300)")
     parser.add_argument("--k", type=int, default=5, help="Cutoff K for Recall@K, MRR@K, NDCG@K (default: 5)")
     parser.add_argument("--eval-routing", action="store_true", help="Run live intent-routing evaluation (requires --live)")
     parser.add_argument("--eval-reflection", action="store_true", help="Run live reflection action F1 evaluation (requires --live)")
     parser.add_argument("--compare-modes", action="store_true", help="Run live Pipeline vs. Agentic comparison (requires --live)")
     parser.add_argument("--json-out", type=str, default=None, help="Optional file path to write JSON report")
     args = parser.parse_args()
+    args.suite = {"golden": "v1", "stress": "v2"}.get(args.suite, args.suite)
 
     raw_url = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
     if not raw_url:
