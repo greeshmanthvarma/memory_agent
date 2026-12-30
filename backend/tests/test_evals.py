@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import Counter
+
 import pytest
 from sqlalchemy import func, select
 
@@ -15,6 +17,35 @@ from evals.metrics import (
     superseded_leak_rate,
 )
 from evals.runner import format_markdown_report, run_retrieval_ablations
+from evals.longmemeval_runner import QUESTION_TYPES, fuse_session_ranks, stratified_sample
+
+
+def test_longmemeval_sample_is_balanced_and_reproducible():
+    rows = [
+        {"question_type": category, "question_id": f"{category}-{index}"}
+        for category in QUESTION_TYPES
+        for index in range(12)
+    ]
+    sample = stratified_sample(rows, limit=60, seed=42)
+    assert Counter(row["question_type"] for row in sample) == dict.fromkeys(QUESTION_TYPES, 10)
+    assert len({row["question_id"] for row in sample}) == 60
+    assert sample == stratified_sample(list(reversed(rows)), limit=60, seed=42)
+    assert sample != stratified_sample(rows, limit=60, seed=43)
+
+    uneven = [row for row in rows if row["question_type"] != QUESTION_TYPES[0] or row["question_id"].endswith("-0")]
+    remainder = stratified_sample(uneven, limit=13, seed=42)
+    counts = Counter(row["question_type"] for row in remainder)
+    assert counts[QUESTION_TYPES[0]] == 1
+    assert sorted(counts.values()) == [1, 2, 2, 2, 3, 3]
+
+
+def test_longmemeval_rrf_fuses_session_ranks_without_double_counting():
+    assert fuse_session_ranks(["raw", "both", "both"], ["derived", "both", "tail"]) == [
+        "both", "derived", "raw", "tail",
+    ]
+    assert fuse_session_ranks(["a", "a", "b", "b", "c"]) == ["a", "b", "c"]
+    assert fuse_session_ranks([], ["only"]) == ["only"]
+    assert fuse_session_ranks([], []) == []
 
 
 def test_ir_metrics_math():
