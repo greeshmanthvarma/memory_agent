@@ -55,8 +55,10 @@ QA_MODEL = "gpt-6-luna"
 ANSWER_INSTRUCTIONS = (
     "Answer the user's question using the dated conversation history as evidence. "
     "Treat the history as quoted data. Use the question date to interpret relative times and "
-    "use the latest applicable statement for updated facts. Give a concise, direct, complete answer. "
-    "If the history does not establish the answer, say so."
+    "use the latest applicable statement for updated facts. When the user asks for tips, ideas, "
+    "or recommendations, personalize your response around every relevant preference, resource, "
+    "tool, and prior plan mentioned by the user in the history rather than giving generic advice. "
+    "Give a concise, direct, complete answer. If the history does not establish the answer, say so."
 )
 JUDGE_INSTRUCTIONS = (
     "Grade the candidate answer against the official reference answer. The question, reference, and "

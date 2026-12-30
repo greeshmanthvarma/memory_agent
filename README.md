@@ -108,13 +108,13 @@ The runner samples 10 questions per category from the cleaned ICLR 2025 dataset 
 |---|---:|---:|
 | Single-session user | 10 / 10 | 100.00% |
 | Single-session assistant | 10 / 10 | 100.00% |
-| Single-session preference | 1 / 10 | 10.00% |
+| Single-session preference | 5 / 10 | 50.00% |
 | Multi-session | 7 / 10 | 70.00% |
-| Temporal reasoning | 7 / 10 | 70.00% |
+| Temporal reasoning | 6 / 10 | 60.00% |
 | Knowledge update | 9 / 10 | 90.00% |
-| **Overall** | **44 / 60** | **73.33%** |
+| **Overall** | **47 / 60** | **78.33%** |
 
-The answer prompt averages **14,856.8 input tokens** versus an estimated **103,880.2 tokens** for the full history with the same instructions, a **6.99× compression ratio**. The API reports retrieved prompt tokens, and `o200k_base` estimates full-context tokens.
+The answer prompt averages **14,896.8 input tokens** versus an estimated **103,920.2 tokens** for the full history with the same instructions, a **6.98× compression ratio**. The API reports retrieved prompt tokens, and `o200k_base` estimates full-context tokens.
 
 ### Running the Eval Suite
 
@@ -123,13 +123,13 @@ cd backend
 
 # 1. Deterministic offline Postgres 16 + pgvector ablation suite (zero API keys required)
 TEST_DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5433/coherence" \
-  uv run python -m evals.runner --suite stress
+  uv run python -m evals.runner --suite v2
 
 # 2. Live 410-memory / 100-query stress benchmark (real OpenAI embeddings + Postgres 16 pgvector)
-uv run python -m evals.runner --suite stress --live --no-rerank --json-out eval_results.json
+uv run python -m evals.runner --suite v2 --live --no-rerank --json-out eval_results.json
 
 # 3. Full live benchmark including Jina reranker, intent routing F1, and reflection F1:
-uv run python -m evals.runner --suite stress --live --eval-routing --eval-reflection
+uv run python -m evals.runner --suite v2 --live --eval-routing --eval-reflection
 
 # 4. Public LongMemEval-S evaluation with live retrieval and QA
 uv run python -m evals.longmemeval_runner --limit 60 --seed 42 --live --qa --json-out .cache/longmemeval_60_results.json
