@@ -95,6 +95,11 @@ class MessageModel(Base):
     )
     role = Column(SQLEnum(MessageRole, name="message_role", values_callable=lambda x: [e.value for e in x]), nullable=False)
     content = Column(Text, nullable=False)
+    content_tsv = Column(
+        TSVECTOR,
+        Computed("to_tsvector('english', content)", persisted=True),
+        nullable=False,
+    )
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

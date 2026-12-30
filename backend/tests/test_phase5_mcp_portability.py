@@ -150,6 +150,8 @@ async def test_mcp_server_tools_resources_and_scope_enforcement(db_session, test
             "list_recent_memories",
             "get_memory_graph",
             "read_memory_file",
+            "search_conversations",
+            "fetch_conversation",
         } == tool_names
 
         # Read-only key cannot call write tool remember_fact

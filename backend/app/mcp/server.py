@@ -34,6 +34,7 @@ from app.services.memory_service import (
     get_memory_by_query,
     update_memory,
 )
+from app.services.transcript_service import fetch_conversation_window, search_conversation_transcripts
 from app.utils.ids import parse_uuid
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
@@ -52,6 +53,8 @@ TOOL_SCOPES: dict[str, str] = {
     "list_recent_memories": "memory:read",
     "get_memory_graph": "memory:read",
     "read_memory_file": "memory:read",
+    "search_conversations": "memory:read",
+    "fetch_conversation": "memory:read",
 }
 
 MCP_TOOLS: list[dict[str, Any]] = [
@@ -144,6 +147,33 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "search_conversations",
+        "description": "Search past conversation messages for exact details. Returns ranked messages and their conversation IDs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "fetch_conversation",
+        "description": "Read messages around a search hit, or read recent messages in a conversation. Set window to 0 without an anchor for the full transcript.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "conversation_id": {"type": "string", "format": "uuid"},
+                "around_message_id": {"type": "string", "format": "uuid"},
+                "window": {"type": "integer", "minimum": 0, "maximum": 50, "default": 8},
+            },
+            "required": ["conversation_id"],
             "additionalProperties": False,
         },
     },
@@ -288,6 +318,34 @@ async def _dispatch_tool(
             for m in serialized
         ]
         return _tool_result("\n".join(lines), {"memories": serialized}), None
+
+    if name == "search_conversations":
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return None, (-32602, "Parameter 'query' is required")
+        try:
+            limit = max(1, min(50, int(args.get("limit", 10))))
+        except (TypeError, ValueError):
+            return None, (-32602, "Parameter 'limit' must be an integer")
+        matches = await search_conversation_transcripts(query, user.id, db, limit=limit)
+        result = {"matches": matches}
+        return _tool_result(json.dumps(result), result), None
+
+    if name == "fetch_conversation":
+        try:
+            conversation_id = parse_uuid(args.get("conversation_id", ""))
+            anchor = args.get("around_message_id")
+            anchor_id = parse_uuid(anchor) if anchor is not None else None
+            window = max(0, min(50, int(args.get("window", 8))))
+        except (TypeError, ValueError):
+            return None, (-32602, "Conversation and message IDs must be UUIDs and 'window' must be an integer")
+        try:
+            result = await fetch_conversation_window(
+                conversation_id, user.id, db, around_message_id=anchor_id, window=window
+            )
+        except ValueError as exc:
+            return _tool_result(str(exc), is_error=True), None
+        return _tool_result(json.dumps(result), result), None
 
     if name == "remember_fact":
         content = str(args.get("content") or "").strip()

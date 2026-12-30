@@ -46,6 +46,7 @@ from app.services.llm_service import (
 )
 from app.services.memory_service import create_memory as create_memory_service
 from app.services.run_metrics_service import summarize_agent_runs
+from app.services.transcript_service import search_conversation_transcripts
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,16 @@ chat_router = APIRouter(
     prefix="/api/chat",
     tags=["chat"],
 )
+
+
+@chat_router.get("/transcripts/search")
+async def search_transcripts(
+    query: str = Query(min_length=1),
+    limit: int = Query(default=10, ge=1, le=50),
+    user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await search_conversation_transcripts(query, user.id, db, limit=limit)
 
 
 def _agent_run_to_read(run: AgentRunModel) -> AgentRunRead:

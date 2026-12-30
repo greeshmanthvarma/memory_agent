@@ -25,6 +25,7 @@ from app.services.db_service import db_reap_stale_mutation_jobs
 from app.services.embedding_service import close_embedding_client
 from app.services.llm_service import close_llm_client, stop_mutation_worker
 from app.services.search_service import close_search_http_client, detect_search_backend
+from app.services.transcript_service import detect_message_search_backend
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +73,7 @@ async def startup_event():
     try:
         async with AsyncSessionLocal() as session:
             await detect_search_backend(session, force_refresh=True)
+            await detect_message_search_backend(session, force_refresh=True)
             await db_reap_stale_mutation_jobs(session)
     except Exception as exc:
         logger.warning("Startup DB initialization warning: %s", exc)

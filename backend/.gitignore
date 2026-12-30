@@ -16,3 +16,4 @@ build/
 *.log
 .langgraph_api/
 model_cache/
+.cache/
