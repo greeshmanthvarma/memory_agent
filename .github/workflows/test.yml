@@ -48,4 +48,8 @@ jobs:
         working-directory: backend
         env:
           TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/coherence_test
-        run: uv run pytest -v
+          ALEMBIC_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/coherence_test
+        run: |
+          uv run alembic upgrade head
+          uv run python -c "import app.main"
+          uv run pytest -v

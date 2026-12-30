@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 import uuid
 
 from pydantic import BaseModel, Field
@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db_models import MemoryModel, UserModel
 from app.harness.prompts import select_context_results
 from app.harness.types import StructuredQueryFilters
-from app.models import MemoryCategoryLiteral, MemoryCreate, MemoryKindLiteral
 from app.services.db_service import db_get_memory_history
 from app.services.embedding_service import embed_text
 from app.services.search_service import SearchFilters
@@ -83,8 +82,8 @@ class FetchConversationArgs(BaseModel):
 
 class SaveMemoryArgs(BaseModel):
     content: str
-    memory_category: MemoryCategoryLiteral | None = None
-    kind: MemoryKindLiteral | None = None
+    memory_category: Literal["fact", "preference", "event"] | None = None
+    kind: Literal["semantic", "episodic", "procedural", "core"] | None = None
     tags: list[str] = Field(default_factory=list)
     importance_score: float = Field(default=6, ge=1, le=10)
 
@@ -221,6 +220,7 @@ class MemoryToolRegistry:
         ]
 
     async def _save_memory(self, args: SaveMemoryArgs, content: str) -> str:
+        from app.models import MemoryCreate
         from app.services.memory_service import create_memory
 
         dense = await self._embed_fn(content)
@@ -262,6 +262,7 @@ class MemoryToolRegistry:
         return f"Saved memory {memory_id}: {content}"
 
     async def _change_memory(self, args: ArchiveMemoryArgs | UpdateMemoryArgs) -> str:
+        from app.models import MemoryCreate
         from app.services.memory_service import create_memory
 
         if isinstance(args, UpdateMemoryArgs):
