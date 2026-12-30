@@ -70,6 +70,7 @@ class ReflectionInput(BaseModel):
     retrieval_results: list[dict[str, Any]]
     conversation_id: uuid.UUID
     trigger_run_id: uuid.UUID | None = None
+    online_memory_changes: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +271,7 @@ class TurnState:
     retry_count: int = 0
     retry_feedback: str | None = None
     retrieval_results: list[dict[str, Any]] = field(default_factory=list)
+    online_memory_changes: list[str] = field(default_factory=list)
     assistant_chunks: list[str] = field(default_factory=list)
     usage: UsageStats = field(default_factory=UsageStats)
     ttft_ms: float | None = None

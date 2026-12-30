@@ -192,6 +192,8 @@ async def reflection(input: ReflectionInput) -> None:
             assistant_response=input.assistant_response,
             memory_context=memory_context,
         )
+        if input.online_memory_changes:
+            user_prompt += "\n\nCommitted memory changes for this turn:\n" + "\n".join(input.online_memory_changes)
         response, _usage = await provider.parse_structured(
             instructions=REFLECTION_SYSTEM_PROMPT,
             user_input=user_prompt,
@@ -233,7 +235,7 @@ async def apply_memory_action(
         try:
             target_uuid = parse_uuid(raw_str)
             target = await db_get_memory_by_id(target_uuid, user_id, db)
-            if target.superseded_by_id is None and target_uuid not in valid_ids:
+            if target.superseded_by_id is None and target.archived_at is None and target_uuid not in valid_ids:
                 valid_ids.append(target_uuid)
         except ValueError:
             logger.info("[reflection] Skipping invalid target id=%s for user_id=%s", raw_str, user_id)

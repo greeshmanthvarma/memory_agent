@@ -155,6 +155,7 @@ async def chat(
                             assistant_response=text,
                             retrieval_results=turn_state.retrieval_results,
                             trigger_run_id=turn_state.config.run_id,
+                            online_memory_changes=turn_state.online_memory_changes,
                         )
                         asyncio.create_task(reflection_service(reflection_input))
                     except Exception:

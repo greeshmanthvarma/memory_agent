@@ -540,6 +540,7 @@ class HarnessRunner:
         registry = MemoryToolRegistry(
             user_id=state.config.user_id,
             session_factory=self._session_factory,
+            conversation_id=state.config.conversation_id,
             embed_fn=self._embed_fn,
             retrieve_fn=self._retrieve_fn,
         )
@@ -604,6 +605,7 @@ class HarnessRunner:
             outputs = await asyncio.gather(
                 *(registry.execute(tc.name, tc.arguments) for tc in turn.tool_calls)
             )
+            state.online_memory_changes = list(registry.online_memory_changes)
 
             for tc, (output_text, retrieved) in zip(turn.tool_calls, outputs):
                 if retrieved:

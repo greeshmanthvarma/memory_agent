@@ -103,6 +103,7 @@ def _build_filter_clauses(filters: SearchFilters | None, params: dict[str, Any])
     clauses = [
         "user_id = :user_id",
         "superseded_by_id IS NULL",
+        "archived_at IS NULL",
         "(kind = 'episodic'::memory_kind OR valid_to IS NULL OR valid_to > NOW())",
     ]
     if filters is None:
@@ -153,6 +154,7 @@ async def find_similar_memories_cosine(
         FROM memories
         WHERE user_id = :user_id
           AND superseded_by_id IS NULL
+          AND archived_at IS NULL
           AND (kind = 'episodic'::memory_kind OR valid_to IS NULL OR valid_to > NOW())
           AND content <> :content
         ORDER BY embedding <=> CAST(:qvec AS halfvec(1536)) ASC

@@ -447,6 +447,7 @@ async def _dispatch_tool(
         stmt = select(MemoryModel).where(
             MemoryModel.user_id == user.id,
             MemoryModel.superseded_by_id.is_(None),
+            MemoryModel.archived_at.is_(None),
         )
         if args.get("memory_category"):
             stmt = stmt.where(MemoryModel.memory_category == args["memory_category"])
@@ -520,7 +521,11 @@ async def _read_resource(
             (
                 await db.execute(
                     select(MemoryModel)
-                    .where(MemoryModel.user_id == user.id, MemoryModel.superseded_by_id.is_(None))
+                    .where(
+                        MemoryModel.user_id == user.id,
+                        MemoryModel.superseded_by_id.is_(None),
+                        MemoryModel.archived_at.is_(None),
+                    )
                     .order_by(MemoryModel.created_at.desc())
                     .limit(20)
                 )

@@ -166,6 +166,7 @@ async def _load_active_memories(user_id: uuid.UUID, db: AsyncSession) -> list[Me
         .where(
             MemoryModel.user_id == user_id,
             MemoryModel.superseded_by_id.is_(None),
+            MemoryModel.archived_at.is_(None),
             or_(
                 MemoryModel.kind == MemoryKind.EPISODIC,
                 MemoryModel.valid_to.is_(None),

@@ -170,6 +170,7 @@ class MemoryModel(Base):
     # Bi-temporal validity (world time) & immutable version chain (system time)
     valid_from = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     valid_to = Column(DateTime(timezone=True), nullable=True)
+    archived_at = Column(DateTime(timezone=True), nullable=True)
     superseded_by_id = Column(UUID(as_uuid=True), ForeignKey("memories.id", ondelete="SET NULL"), nullable=True, index=True)
     superseded_at = Column(DateTime(timezone=True), nullable=True)
 

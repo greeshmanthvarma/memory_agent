@@ -46,6 +46,7 @@ async def consolidate_episodic_memories(
         .where(
             MemoryModel.user_id == user_id,
             MemoryModel.superseded_by_id.is_(None),
+            MemoryModel.archived_at.is_(None),
             or_(MemoryModel.kind == MemoryKind.EPISODIC, MemoryModel.memory_category == "event"),
             MemoryModel.created_at >= cutoff,
             MemoryModel.valid_from.between(cutoff, now),

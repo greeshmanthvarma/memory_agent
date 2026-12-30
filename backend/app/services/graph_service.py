@@ -313,7 +313,9 @@ async def get_user_memory_graph(user_id: uuid.UUID, db: AsyncSession) -> dict:
         "edges": edges,
         "stats": {
             "memories": len(memories),
-            "active_memories": sum(m.superseded_by_id is None for m in memories.values()),
+            "active_memories": sum(
+                m.superseded_by_id is None and m.archived_at is None for m in memories.values()
+            ),
             "entities": len(entities),
             "edges": len(edges),
         },
